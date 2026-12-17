@@ -186,12 +186,11 @@ export function generateChristmasLights({
   const bulbInstantRGB = new Float32Array(bulbCount * 3);
 
   if (advancedLighting) {
-    // 18 tight local tree-branch lights nestled along the tree tiers
+    // 10 well-spaced local tree-branch lights nestled along the tree tiers (balanced shader cost)
     const tiers = [
-      { frac: 0.14, count: 5, rMult: 0.95, range: 3.2, baseInt: 1.75 },
-      { frac: 0.36, count: 5, rMult: 0.90, range: 2.8, baseInt: 1.65 },
-      { frac: 0.58, count: 4, rMult: 0.88, range: 2.5, baseInt: 1.50 },
-      { frac: 0.80, count: 4, rMult: 0.85, range: 2.2, baseInt: 1.35 },
+      { frac: 0.18, count: 4, rMult: 0.94, range: 3.6, baseInt: 1.9 },
+      { frac: 0.48, count: 3, rMult: 0.90, range: 3.2, baseInt: 1.75 },
+      { frac: 0.78, count: 3, rMult: 0.86, range: 2.8, baseInt: 1.55 },
     ];
     for (let ti = 0; ti < tiers.length; ti++) {
       const tier = tiers[ti];
@@ -229,11 +228,20 @@ export function generateChristmasLights({
     }
   }
 
+  const _tmpColor = new THREE.Color();
+  let lastSteadyGlow = -1;
+
   return {
     group,
     bulbCount,
     update(time, effect = 'twinkle', glowIntensity = 1.0) {
-      const c = new THREE.Color();
+      if (effect === 'steady') {
+        if (lastSteadyGlow === glowIntensity) return;
+        lastSteadyGlow = glowIntensity;
+      } else {
+        lastSteadyGlow = -1;
+      }
+
       for (let i = 0; i < bulbCount; i++) {
         const d = bulbData[i];
         let intensity = 2.0;
@@ -253,8 +261,8 @@ export function generateChristmasLights({
         }
 
         const scalar = intensity * d.lumBoost * glowIntensity;
-        c.copy(d.baseColor).multiplyScalar(scalar);
-        bulbMesh.setColorAt(i, c);
+        _tmpColor.copy(d.baseColor).multiplyScalar(scalar);
+        bulbMesh.setColorAt(i, _tmpColor);
 
         if (advancedLighting) {
           bulbInstantRGB[i * 3] = d.baseColor.r * intensity;

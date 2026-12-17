@@ -198,14 +198,26 @@ let currentFire = null;
 let currentVillage = null;
 let currentBackground = null;
 
+function disposeMaterial(m) {
+  if (!m) return;
+  const texKeys = ['map', 'emissiveMap', 'roughnessMap', 'normalMap', 'alphaMap'];
+  for (const k of texKeys) {
+    const tex = m[k];
+    if (tex && (!tex.userData || !tex.userData.shared)) {
+      tex.dispose();
+    }
+  }
+  m.dispose();
+}
+
 function disposeObject(obj) {
   if (!obj) return;
   scene.remove(obj);
   obj.traverse((o) => {
     if (o.geometry) o.geometry.dispose();
     if (o.material) {
-      if (Array.isArray(o.material)) o.material.forEach((m) => m.dispose());
-      else o.material.dispose();
+      if (Array.isArray(o.material)) o.material.forEach(disposeMaterial);
+      else disposeMaterial(o.material);
     }
   });
 }
@@ -260,9 +272,8 @@ function applyAdvancedLighting() {
   }
 }
 
-function rebuildDecorations() {
+function rebuildTopper() {
   if (!currentTree) return;
-
   disposeObject(currentTopper);
   currentTopper = createTreeTopper(
     state.topperType,
@@ -275,7 +286,10 @@ function rebuildDecorations() {
     }
     scene.add(currentTopper);
   }
+}
 
+function rebuildOrnaments() {
+  if (!currentTree) return;
   disposeObject(currentOrnaments);
   currentOrnaments = generateOrnaments({
     treeMetadata: currentTree.metadata,
@@ -292,7 +306,10 @@ function rebuildDecorations() {
     castShadow: state.shadowsEnabled,
   });
   scene.add(currentOrnaments);
+}
 
+function rebuildGarland() {
+  if (!currentTree) return;
   disposeObject(currentGarland);
   currentGarland = generateGarland({
     treeMetadata: currentTree.metadata,
@@ -302,11 +319,20 @@ function rebuildDecorations() {
   scene.add(currentGarland);
 }
 
-function rebuildSkirtAndPresents(fadeInPresents = false) {
+function rebuildDecorations() {
+  if (!currentTree) return;
+  rebuildTopper();
+  rebuildOrnaments();
+  rebuildGarland();
+}
+
+function rebuildSkirt() {
   disposeObject(currentSkirt);
   currentSkirt = createTreeSkirt(state.skirtStyle);
   scene.add(currentSkirt);
+}
 
+function rebuildPresents(fadeInPresents = false) {
   disposeObject(currentPresents);
   currentPresents = null;
   if (state.presentsEnabled) {
@@ -317,10 +343,15 @@ function rebuildSkirtAndPresents(fadeInPresents = false) {
     });
     currentPresents.userData.onAllOpened = () => {
       state.presentsSeed = Math.floor(Math.random() * 1000000);
-      rebuildSkirtAndPresents(true);
+      rebuildPresents(true);
     };
     scene.add(currentPresents);
   }
+}
+
+function rebuildSkirtAndPresents(fadeInPresents = false) {
+  rebuildSkirt();
+  rebuildPresents(fadeInPresents);
 }
 
 function rebuildTrain() {
@@ -750,7 +781,7 @@ document.getElementById('regenerate-btn').addEventListener('click', () => {
 // Decorations
 document.getElementById('topper-select').addEventListener('change', (e) => {
   state.topperType = e.target.value;
-  rebuildDecorations();
+  rebuildTopper();
   if (currentFire && currentFire.setExtinguished) {
     currentFire.setExtinguished(state.topperType === 'waterfall');
   }
@@ -758,45 +789,45 @@ document.getElementById('topper-select').addEventListener('change', (e) => {
 
 document.getElementById('garland-select').addEventListener('change', (e) => {
   state.garlandStyle = e.target.value;
-  rebuildDecorations();
+  rebuildGarland();
 });
 
 document.getElementById('skirt-select').addEventListener('change', (e) => {
   state.skirtStyle = e.target.value;
-  rebuildSkirtAndPresents();
+  rebuildSkirt();
 });
 
 document.getElementById('orn-balls').addEventListener('change', (e) => {
   state.ornBalls = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 document.getElementById('orn-canes').addEventListener('change', (e) => {
   state.ornCanes = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 document.getElementById('orn-ribbons').addEventListener('change', (e) => {
   state.ornRibbons = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 document.getElementById('orn-snowflakes').addEventListener('change', (e) => {
   state.ornSnowflakes = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 document.getElementById('orn-letters').addEventListener('change', (e) => {
   state.ornLetters = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 document.getElementById('orn-cosmic').addEventListener('change', (e) => {
   state.ornCosmic = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 document.getElementById('orn-portraits').addEventListener('change', (e) => {
   state.ornPortraits = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 document.getElementById('orn-teardrops').addEventListener('change', (e) => {
   state.ornTeardrops = e.target.checked;
-  rebuildDecorations();
+  rebuildOrnaments();
 });
 
 // Lights
@@ -850,7 +881,7 @@ document.getElementById('presents-enabled').addEventListener('change', (e) => {
   if (state.presentsEnabled) {
     state.presentsSeed = Math.floor(Math.random() * 1000000);
   }
-  rebuildSkirtAndPresents();
+  rebuildPresents();
 });
 
 document.getElementById('train-enabled').addEventListener('change', (e) => {
@@ -1656,11 +1687,13 @@ function animate() {
   snowPoints.visible = showSnow;
   if (showSnow) {
     const posAttr = snowGeo.attributes.position;
-    const speedMult = currentBackground && currentBackground.extraSnow ? 1.85 : 1.0;
+    const arr = posAttr.array;
+    const speedStep = (currentBackground && currentBackground.extraSnow ? 1.85 : 1.0) * dt;
     for (let i = 0; i < SNOW_COUNT; i++) {
-      let y = posAttr.getY(i) - snowSpeeds[i] * speedMult * dt;
+      const idx = i * 3 + 1;
+      let y = arr[idx] - snowSpeeds[i] * speedStep;
       if (y < 0) y = 9;
-      posAttr.setY(i, y);
+      arr[idx] = y;
     }
     posAttr.needsUpdate = true;
   }
@@ -1769,7 +1802,15 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   pointerDownScreen = { x: e.clientX, y: e.clientY };
 });
 
+let lastHoverCheck = 0;
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (e.buttons !== 0) {
+    if (renderer.domElement.style.cursor) renderer.domElement.style.cursor = '';
+    return;
+  }
+  const now = performance.now();
+  if (now - lastHoverCheck < 50) return;
+  lastHoverCheck = now;
   const hovered = pickPresentAt(e.clientX, e.clientY) || pickOrnamentAt(e.clientX, e.clientY);
   renderer.domElement.style.cursor = hovered ? 'pointer' : '';
 });

@@ -17,7 +17,6 @@ function addWheels(carGroup, length, castShadow) {
     for (const x of xOffsets) {
       const w = new THREE.Mesh(wheelGeo, wheelMat);
       w.position.set(x, 0.048, z);
-      w.castShadow = castShadow;
       carGroup.add(w);
     }
   }

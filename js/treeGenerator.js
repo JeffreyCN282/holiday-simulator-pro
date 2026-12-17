@@ -38,7 +38,7 @@ export const DETAIL_LEVELS = {
     subBranches: 5,
     needlesPerUnit: 22,
     branchSegments: 6,
-    pixelRatioCap: 2.0,
+    pixelRatioCap: 1.5,
     shadowMapSize: 2048,
   },
   ultra: {

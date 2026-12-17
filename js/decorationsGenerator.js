@@ -3,9 +3,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRNG } from './treeGenerator.js';
 const RetroTileEngine = globalThis.RetroTileEngine;
 
-// ---------- Procedural Canvas Textures ----------
+// ---------- Procedural Canvas Textures (cached at module scope) ----------
 
+let _cachedCandyCaneTex = null;
 function createCandyCaneTexture() {
+  if (_cachedCandyCaneTex) return _cachedCandyCaneTex;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
@@ -28,10 +30,14 @@ function createCandyCaneTexture() {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3, 1);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  _cachedCandyCaneTex = tex;
   return tex;
 }
 
+let _cachedTartanTex = null;
 function createTartanTexture() {
+  if (_cachedTartanTex) return _cachedTartanTex;
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 256;
@@ -66,10 +72,14 @@ function createTartanTexture() {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3, 3);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  _cachedTartanTex = tex;
   return tex;
 }
 
+let _cachedBurlapTex = null;
 function createBurlapTexture() {
+  if (_cachedBurlapTex) return _cachedBurlapTex;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
@@ -90,6 +100,28 @@ function createBurlapTexture() {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(6, 6);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  _cachedBurlapTex = tex;
+  return tex;
+}
+
+let _cachedSparkTex = null;
+function getPresentSparkTexture() {
+  if (_cachedSparkTex) return _cachedSparkTex;
+  const sparkCanvas = document.createElement('canvas');
+  sparkCanvas.width = 32;
+  sparkCanvas.height = 32;
+  const sCtx = sparkCanvas.getContext('2d');
+  const sGrad = sCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  sGrad.addColorStop(0, 'rgba(255,255,255,1)');
+  sGrad.addColorStop(0.4, 'rgba(255,230,150,0.75)');
+  sGrad.addColorStop(1, 'rgba(255,200,100,0)');
+  sCtx.fillStyle = sGrad;
+  sCtx.fillRect(0, 0, 32, 32);
+  const tex = new THREE.CanvasTexture(sparkCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  _cachedSparkTex = tex;
   return tex;
 }
 
@@ -1484,24 +1516,14 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
   let poofVel = null;
 
   // Shared soft glow texture for light particles bursting from opened presents
-  const sparkCanvas = document.createElement('canvas');
-  sparkCanvas.width = 32;
-  sparkCanvas.height = 32;
-  const sCtx = sparkCanvas.getContext('2d');
-  const sGrad = sCtx.createRadialGradient(16, 16, 0, 16, 16, 16);
-  sGrad.addColorStop(0, 'rgba(255,255,255,1)');
-  sGrad.addColorStop(0.4, 'rgba(255,230,150,0.75)');
-  sGrad.addColorStop(1, 'rgba(255,200,100,0)');
-  sCtx.fillStyle = sGrad;
-  sCtx.fillRect(0, 0, 32, 32);
-  const sparkTex = new THREE.CanvasTexture(sparkCanvas);
-  sparkTex.colorSpace = THREE.SRGBColorSpace;
+  const sparkTex = getPresentSparkTexture();
 
   const count = 9 + Math.floor(rng() * 5);
   const angleOffset = rng() * Math.PI * 2;
   // Pre-allocated PointLight pool (constant light count -> zero shader recompile on click)
   const MAX_INNER_LIGHTS = 3;
   const innerLightPool = [];
+  const innerLightOwners = new Array(MAX_INNER_LIGHTS).fill(null);
   for (let l = 0; l < MAX_INNER_LIGHTS; l++) {
     const pt = new THREE.PointLight('#ffd166', 0, 2.2, 2.0);
     group.add(pt);
@@ -1596,12 +1618,14 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
     ribR.position.x = w * 0.5 + 0.003;
     baseGroup.add(ribF, ribB, ribL, ribR);
 
-    baseGroup.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = castShadow;
-        o.receiveShadow = castShadow;
-      }
-    });
+    for (const wall of [bottom, wallF, wallB, wallL, wallR]) {
+      wall.castShadow = castShadow;
+      wall.receiveShadow = castShadow;
+    }
+    innerPad.receiveShadow = castShadow;
+    for (const rib of [ribF, ribB, ribL, ribR]) {
+      rib.receiveShadow = castShadow;
+    }
     gift.add(baseGroup);
 
     // Separate Lid Group (cap + lid ribbons + bow)
@@ -1616,13 +1640,12 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
     const bow = new THREE.Mesh(createBowGeometry(0.045), ribMat);
     bow.position.y = lidH * 0.5 + 0.01;
     bow.rotation.x = -Math.PI / 2;
+    lidCap.castShadow = castShadow;
+    lidCap.receiveShadow = castShadow;
+    lidR1.receiveShadow = castShadow;
+    lidR2.receiveShadow = castShadow;
+    bow.receiveShadow = castShadow;
     lidGroup.add(lidCap, lidR1, lidR2, bow);
-    lidGroup.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = castShadow;
-        o.receiveShadow = castShadow;
-      }
-    });
     gift.add(lidGroup);
 
     // Tag all meshes so raycasting any part identifies this present
@@ -1689,8 +1712,12 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
     });
 
     // Reuse pooled PointLight (avoids dynamic light count change & shader recompile)
-    const innerLight = innerLightPool[nextLightIdx];
+    const lightSlot = nextLightIdx;
     nextLightIdx = (nextLightIdx + 1) % innerLightPool.length;
+    if (innerLightOwners[lightSlot]) {
+      innerLightOwners[lightSlot].innerLight = null;
+    }
+    const innerLight = innerLightPool[lightSlot];
     innerLight.position.set(gift.position.x, gift.position.y + h * 0.35, gift.position.z);
     innerLight.intensity = 2.4;
 
@@ -1738,9 +1765,10 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
     sparkGeo.setDrawRange(0, sparkCount);
     sparkMat.opacity = 1.0;
 
-    activeBursts.push({
+    const burst = {
       confInst,
       confItems,
+      confettiSettled: false,
       sparkGeo,
       sparkMat,
       sparkPos,
@@ -1748,7 +1776,9 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
       floorY: -h * 0.5 - 0.01,
       age: 0,
       innerLight,
-    });
+    };
+    innerLightOwners[lightSlot] = burst;
+    activeBursts.push(burst);
 
     // Check if all presents are now opened
     if (poofPhase === 'idle' && gifts.every((g) => g.userData.opened)) {
@@ -1760,66 +1790,6 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
   };
 
   const dummy = new THREE.Object3D();
-
-  // Per-ornament swing & unique piano note tracking
-  let nextNoteIdx = 0;
-  const instancedEntries = new Map();
-  const groupEntries = new Map();
-  const activeSwings = new Set();
-  const _pivotVec = new THREE.Vector3();
-  const _swingEuler = new THREE.Euler();
-
-  const registerInstanced = (meshes, idx, pos, rot, scale, pivotOffset = new THREE.Vector3(0, 0.098, 0)) => {
-    const pivotLocal = pivotOffset.clone();
-    const anchorWorld = pivotLocal.clone().multiplyScalar(scale).applyEuler(rot).add(pos);
-    const entry = {
-      kind: 'instanced',
-      meshes,
-      idx,
-      basePos: pos.clone(),
-      baseRot: rot.clone(),
-      baseScale: scale,
-      pivotLocal,
-      anchorWorld,
-      noteIdx: nextNoteIdx++,
-      t: 0,
-      amp: 0,
-    };
-    for (const m of meshes) {
-      let arr = instancedEntries.get(m);
-      if (!arr) {
-        arr = [];
-        instancedEntries.set(m, arr);
-      }
-      arr[idx] = entry;
-      m.userData.isOrnament = true;
-    }
-  };
-
-  const registerGroup = (obj, pivotOffset = new THREE.Vector3(0, 0.098, 0)) => {
-    const pivotLocal = pivotOffset.clone();
-    const scale = obj.scale.x;
-    const anchorWorld = pivotLocal.clone().multiplyScalar(scale).applyEuler(obj.rotation).add(obj.position);
-    const entry = {
-      kind: 'group',
-      obj,
-      basePos: obj.position.clone(),
-      baseRot: obj.rotation.clone(),
-      baseScale: scale,
-      pivotLocal,
-      anchorWorld,
-      noteIdx: nextNoteIdx++,
-      t: 0,
-      amp: 0,
-    };
-    groupEntries.set(obj, entry);
-    obj.traverse((o) => {
-      if (o.isMesh) {
-        o.userData.isOrnament = true;
-        o.userData.ornamentRoot = obj;
-      }
-    });
-  };
   group.userData.gifts = gifts;
   group.userData.update = (dt) => {
     // Smooth fade-in when newly regenerated
@@ -1945,27 +1915,34 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
         b.innerLight.intensity = 1.1 + Math.max(0, 1.8 * (1 - b.age / 1.8));
       }
 
-      for (let i = 0; i < b.confItems.length; i++) {
-        const c = b.confItems[i];
-        if (c.y > b.floorY) {
-          c.vy -= 4.4 * dt;
-          c.vx *= 1 - 0.9 * dt;
-          c.vz *= 1 - 0.9 * dt;
-          c.x += c.vx * dt;
-          c.y += c.vy * dt;
-          c.z += c.vz * dt;
-          c.rx += c.vrx * dt;
-          c.ry += c.vry * dt;
-          c.rz += c.vrz * dt;
-          if (c.y <= b.floorY) c.y = b.floorY;
+      if (!b.confettiSettled) {
+        let anyMoving = false;
+        for (let i = 0; i < b.confItems.length; i++) {
+          const c = b.confItems[i];
+          if (c.y > b.floorY) {
+            anyMoving = true;
+            c.vy -= 4.4 * dt;
+            c.vx *= 1 - 0.9 * dt;
+            c.vz *= 1 - 0.9 * dt;
+            c.x += c.vx * dt;
+            c.y += c.vy * dt;
+            c.z += c.vz * dt;
+            c.rx += c.vrx * dt;
+            c.ry += c.vry * dt;
+            c.rz += c.vrz * dt;
+            if (c.y <= b.floorY) c.y = b.floorY;
+          }
+          dummy.position.set(c.x, c.y, c.z);
+          dummy.rotation.set(c.rx, c.ry, c.rz);
+          dummy.scale.setScalar(1);
+          dummy.updateMatrix();
+          b.confInst.setMatrixAt(i, dummy.matrix);
         }
-        dummy.position.set(c.x, c.y, c.z);
-        dummy.rotation.set(c.rx, c.ry, c.rz);
-        dummy.scale.setScalar(1);
-        dummy.updateMatrix();
-        b.confInst.setMatrixAt(i, dummy.matrix);
+        b.confInst.instanceMatrix.needsUpdate = true;
+        if (!anyMoving) {
+          b.confettiSettled = true;
+        }
       }
-      b.confInst.instanceMatrix.needsUpdate = true;
 
       if (b.age < 3.5) {
         for (let s = 0; s < b.sparkVel.length; s++) {
@@ -1977,6 +1954,9 @@ export function generatePresents({ seed = 1337, castShadow = true, fadeIn = fals
         }
         b.sparkGeo.attributes.position.needsUpdate = true;
         b.sparkMat.opacity = Math.max(0, 1 - b.age / 3.2);
+      } else if (b.sparkMat.opacity > 0) {
+        b.sparkMat.opacity = 0;
+        b.sparkGeo.setDrawRange(0, 0);
       }
     }
   };

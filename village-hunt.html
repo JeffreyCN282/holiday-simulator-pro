@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Christmas Village Hunt — Holiday Simulator Pro</title>
+  <link rel="stylesheet" href="village-hunt.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-container"></div>
+
+  <!-- Top-left HUD -->
+  <header class="vh-hud">
+    <div class="vh-brand-row">
+      <div class="vh-brand">
+        <span class="vh-icon" aria-hidden="true">🏘️</span>
+        <div>
+          <h1>Christmas Village Hunt</h1>
+          <p class="vh-sub" id="vh-location">Loading village…</p>
+        </div>
+      </div>
+      <a href="index.html" class="vh-btn" title="Return to Holiday Simulator Pro">
+        ← Tree Simulator
+      </a>
+      <button id="vh-new-btn" class="vh-btn vh-btn-accent" title="Generate a brand new village neighborhood">
+        ↻ New Village
+      </button>
+      <div class="vh-orb-counter" id="vh-orb-counter" title="Cosmic Orbs found">
+        <span aria-hidden="true">🔮</span>
+        <span>Orbs: <strong id="vh-orb-count">0</strong> / <strong id="vh-orb-total">0</strong></span>
+      </div>
+    </div>
+    <div class="vh-stats">
+      <span id="vh-fps">-- FPS</span>
+      <span class="dot">•</span>
+      <span id="vh-seed">Seed #--</span>
+      <span class="dot">•</span>
+      <span id="vh-buildings">-- buildings</span>
+      <span class="dot">•</span>
+      <span id="vh-bg-label">--</span>
+    </div>
+  </header>
+
+  <!-- Found Orb Toast -->
+  <div id="vh-orb-toast" class="vh-orb-toast" aria-live="polite"></div>
+
+  <!-- Center Crosshair & Interaction Prompt -->
+  <div class="vh-crosshair" aria-hidden="true"></div>
+  <div id="vh-prompt" class="vh-prompt" aria-live="polite">
+    Press <kbd>Space</kbd> to open door
+  </div>
+
+  <!-- Start / Resume Overlay -->
+  <div id="vh-overlay" class="vh-overlay">
+    <div class="vh-card">
+      <div class="vh-card-icon" aria-hidden="true">🎄🏘️✨</div>
+      <h2>Christmas Village Hunt</h2>
+      <p>
+        Explore a life-sized, procedurally generated snowy neighborhood filled with
+        cozy homes, glowing shops, streets, lamp posts, and unique living-room Christmas trees.
+      </p>
+      <div class="vh-settings-grid">
+        <label class="vh-setting-field">
+          <span>Home Tree Detail</span>
+          <select id="vh-detail-select" class="vh-select">
+            <option value="low" selected>Low (Fastest)</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+            <option value="ultra">Ultra</option>
+          </select>
+        </label>
+        <label class="vh-setting-field">
+          <span>Perimeter Background</span>
+          <select id="vh-bg-select" class="vh-select">
+            <option value="random" selected>Random</option>
+            <option value="mountains">Snowy Mountains</option>
+            <option value="pine-forest">Pine Forest</option>
+            <option value="redwood-forest">Redwood Forest</option>
+            <option value="birch-forest">Birch Forest</option>
+            <option value="ocean-island">Ocean Island</option>
+          </select>
+        </label>
+      </div>
+      <div class="vh-controls-grid">
+        <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows <span>Walk</span></div>
+        <div><kbd>Mouse</kbd> <span>Look around</span></div>
+        <div><kbd>Space</kbd> <span>Open / close doors</span></div>
+        <div><kbd>Shift</kbd> <span>Sprint</span></div>
+      </div>
+      <button id="vh-enter-btn" class="vh-enter-btn">Enter Village</button>
+      <p class="vh-tip">You can also click-and-drag to look if pointer lock is dismissed.</p>
+    </div>
+  </div>
+
+  <!-- Bottom Control Hint -->
+  <footer class="vh-footer">
+    <span><kbd>WASD</kbd> Move • <kbd>Shift</kbd> Sprint • <kbd>Space</kbd> Door • <kbd>Mouse</kbd> Look • <kbd>Esc</kbd> Pause</span>
+  </footer>
+
+  <script src="js/tilegenengine.js"></script>
+  <script type="module" src="js/villageHunt.js"></script>
+</body>
+</html>

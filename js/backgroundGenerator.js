@@ -2282,10 +2282,12 @@ export function generateCozyLivingRoom({
       }
       if (outSnowGeo && outSnowSpeeds) {
         const posAttr = outSnowGeo.attributes.position;
+        const snowArr = posAttr.array;
         for (let i = 0; i < OUT_SNOW_COUNT; i++) {
-          let y = posAttr.getY(i) - outSnowSpeeds[i] * dt;
+          const yi = i * 3 + 1;
+          let y = snowArr[yi] - outSnowSpeeds[i] * dt;
           if (y < 0) y = 20;
-          posAttr.setY(i, y);
+          snowArr[yi] = y;
         }
         posAttr.needsUpdate = true;
       }
@@ -3199,10 +3201,12 @@ export function generateWaffleDomicile({
       }
       if (outSnowGeo && outSnowSpeeds) {
         const posAttr = outSnowGeo.attributes.position;
+        const snowArr = posAttr.array;
         for (let i = 0; i < OUT_SNOW_COUNT; i++) {
-          let y = posAttr.getY(i) - outSnowSpeeds[i] * dt;
+          const yi = i * 3 + 1;
+          let y = snowArr[yi] - outSnowSpeeds[i] * dt;
           if (y < 0) y = 20;
-          posAttr.setY(i, y);
+          snowArr[yi] = y;
         }
         posAttr.needsUpdate = true;
       }
@@ -3889,10 +3893,12 @@ export function generateCozyLivingRoom2({
       }
       if (outSnowGeo && outSnowSpeeds) {
         const posAttr = outSnowGeo.attributes.position;
+        const snowArr = posAttr.array;
         for (let i = 0; i < OUT_SNOW_COUNT; i++) {
-          let y = posAttr.getY(i) - outSnowSpeeds[i] * dt;
+          const yi = i * 3 + 1;
+          let y = snowArr[yi] - outSnowSpeeds[i] * dt;
           if (y < 0) y = 20;
-          posAttr.setY(i, y);
+          snowArr[yi] = y;
         }
         posAttr.needsUpdate = true;
       }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { createRNG, generateChristmasTree } from './treeGenerator.js';
 import { generateChristmasLights } from './lightsGenerator.js';
 import {
@@ -9,6 +10,35 @@ import {
 } from './decorationsGenerator.js';
 
 const RetroTileEngine = globalThis.RetroTileEngine;
+
+// ---------- Shared Material / Geometry Caches ----------
+// Reusing identical materials & box geometries removes thousands of redundant GPU resources
+// and lets static building meshes be merged into a handful of draw calls.
+const _matCache = new Map();
+function sharedMat(params) {
+  // Textured materials are unique per-use and not cached
+  if (params.map || params.emissiveMap) return new THREE.MeshStandardMaterial(params);
+  const key = JSON.stringify(params);
+  let m = _matCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial(params);
+    m.userData.shared = true;
+    _matCache.set(key, m);
+  }
+  return m;
+}
+
+const _boxGeoCache = new Map();
+function getBoxGeo(w, h, d) {
+  const key = `${w.toFixed(4)}|${h.toFixed(4)}|${d.toFixed(4)}`;
+  let g = _boxGeoCache.get(key);
+  if (!g) {
+    g = new THREE.BoxGeometry(w, h, d);
+    g.userData.shared = true;
+    _boxGeoCache.set(key, g);
+  }
+  return g;
+}
 
 // ---------- DOM References ----------
 const container = document.getElementById('canvas-container');
@@ -35,6 +65,9 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// The village is static (only doors move), so the shadow map is refreshed on demand
+// instead of re-rendering every shadow caster every frame.
+renderer.shadowMap.autoUpdate = false;
 container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -187,10 +220,11 @@ function disposeGroup(group) {
   if (!group) return;
   scene.remove(group);
   group.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
+    if (o.geometry && !(o.geometry.userData && o.geometry.userData.shared)) o.geometry.dispose();
     if (o.material) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       for (const m of mats) {
+        if (m.userData && m.userData.shared) continue;
         if (m.map && (!m.map.userData || !m.map.userData.shared)) m.map.dispose();
         m.dispose();
       }
@@ -237,7 +271,7 @@ function buildRandomizedLivingRoomTree(rng, treeDetail = 'low') {
   // Stand
   const stand = new THREE.Mesh(
     new THREE.CylinderGeometry(0.18, 0.28, 0.22, 10),
-    new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.7 })
+    sharedMat({ color: '#451a03', roughness: 0.7 })
   );
   stand.position.y = 0.11;
   treeHolder.add(stand);
@@ -299,6 +333,16 @@ function buildRandomizedLivingRoomTree(rng, treeDetail = 'low') {
   const treeScale = 0.49 + rng() * 0.05;
   treeHolder.scale.setScalar(treeScale);
 
+  // Strip every PointLight the tree generators add (accent / topper lights). The village uses a
+  // fixed pooled light set, so the scene's light count never changes and shaders never recompile.
+  const strayLights = [];
+  treeHolder.traverse((o) => {
+    if (o.isLight) strayLights.push(o);
+  });
+  for (const l of strayLights) {
+    if (l.parent) l.parent.remove(l);
+  }
+
   return {
     group: treeHolder,
     update(elapsed, dt) {
@@ -314,7 +358,9 @@ const COSMIC_ORB_PALETTE = ['#38bdf8', '#a855f7', '#ec4899', '#22d3ee', '#facc15
 const _orbSphereGeo = new THREE.SphereGeometry(0.28, 20, 14);
 const _orbCapGeo = new THREE.CylinderGeometry(0.055, 0.062, 0.075, 8);
 _orbCapGeo.translate(0, 0.295, 0);
-const _orbCapMat = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.28, metalness: 0.85 });
+_orbSphereGeo.userData.shared = true;
+_orbCapGeo.userData.shared = true;
+const _orbCapMat = sharedMat({ color: '#eab308', roughness: 0.28, metalness: 0.85 });
 
 let _orbParticleTex = null;
 function getOrbParticleTex() {
@@ -498,21 +544,21 @@ function buildPerimeterBackground(bgType, rng) {
 
   if (bgType === 'ocean-island') {
     const islandGeo = new THREE.CylinderGeometry(58, 63, 1.4, 48);
-    const islandMat = new THREE.MeshStandardMaterial({ color: '#dce6f2', roughness: 0.92 });
+    const islandMat = sharedMat({ color: '#dce6f2', roughness: 0.92 });
     const island = new THREE.Mesh(islandGeo, islandMat);
     island.position.y = -0.695;
     island.receiveShadow = true;
     bgGroup.add(island);
 
     const shoreGeo = new THREE.CylinderGeometry(61.5, 67, 1.2, 48);
-    const shoreMat = new THREE.MeshStandardMaterial({ color: '#5c6675', roughness: 0.95 });
+    const shoreMat = sharedMat({ color: '#5c6675', roughness: 0.95 });
     const shore = new THREE.Mesh(shoreGeo, shoreMat);
     shore.position.y = -1.05;
     bgGroup.add(shore);
 
     const oceanGeo = new THREE.PlaneGeometry(360, 360, 32, 32);
     oceanGeo.rotateX(-Math.PI / 2);
-    const oceanMat = new THREE.MeshStandardMaterial({
+    const oceanMat = sharedMat({
       color: '#0e3c68',
       emissive: '#071f38',
       emissiveIntensity: 0.35,
@@ -541,7 +587,7 @@ function buildPerimeterBackground(bgType, rng) {
 
   const snowGround = new THREE.Mesh(
     new THREE.PlaneGeometry(240, 240),
-    new THREE.MeshStandardMaterial({ color: '#dce6f2', roughness: 0.92 })
+    sharedMat({ color: '#dce6f2', roughness: 0.92 })
   );
   snowGround.rotation.x = -Math.PI / 2;
   snowGround.receiveShadow = true;
@@ -553,8 +599,8 @@ function buildPerimeterBackground(bgType, rng) {
     const peakCount = 34;
     const baseGeo = new THREE.ConeGeometry(18, 38, 6);
     const capGeo = new THREE.ConeGeometry(8.2, 16, 6);
-    const rockMat = new THREE.MeshStandardMaterial({ color: '#3b4a61', roughness: 0.92, flatShading: true });
-    const snowMat = new THREE.MeshStandardMaterial({ color: '#e8f0fa', roughness: 0.85, flatShading: true });
+    const rockMat = sharedMat({ color: '#3b4a61', roughness: 0.92, flatShading: true });
+    const snowMat = sharedMat({ color: '#e8f0fa', roughness: 0.85, flatShading: true });
     const rocks = new THREE.InstancedMesh(baseGeo, rockMat, peakCount);
     const caps = new THREE.InstancedMesh(capGeo, snowMat, peakCount);
     for (let i = 0; i < peakCount; i++) {
@@ -586,7 +632,7 @@ function buildPerimeterBackground(bgType, rng) {
       : isBirch
         ? new THREE.CylinderGeometry(0.18, 0.25, 9, 7)
         : new THREE.CylinderGeometry(0.24, 0.36, 3.2, 7);
-    const trunkMat = new THREE.MeshStandardMaterial({
+    const trunkMat = sharedMat({
       color: isRedwood ? '#6b2f1f' : isBirch ? '#e2e8f0' : '#452c1e',
       roughness: isBirch ? 0.72 : 0.92,
     });
@@ -600,12 +646,12 @@ function buildPerimeterBackground(bgType, rng) {
       : isBirch
         ? new THREE.IcosahedronGeometry(1.4, 1)
         : new THREE.ConeGeometry(1.65, 3.8, 7);
-    const canopyMat1 = new THREE.MeshStandardMaterial({
+    const canopyMat1 = sharedMat({
       color: isRedwood ? '#133a27' : isBirch ? '#c7d5e5' : '#1b4332',
       roughness: 0.88,
       flatShading: true,
     });
-    const canopyMat2 = new THREE.MeshStandardMaterial({
+    const canopyMat2 = sharedMat({
       color: isBirch ? '#eef4fb' : '#dce8f5',
       roughness: 0.86,
       flatShading: true,
@@ -655,6 +701,7 @@ let villageGroup = null;
 let buildings = [];
 let doors = [];
 let treeUpdaters = [];
+let pendingTrees = [];
 let orbs = [];
 let orbsFound = 0;
 let playerPos = new THREE.Vector3(0, 1.65, 10.5);
@@ -671,11 +718,103 @@ let nearbyDoor = null;
 
 // ---------- Building Construction Helpers ----------
 function makeBox(w, h, d, mat, x, y, z, cast = false, receive = true) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  const m = new THREE.Mesh(getBoxGeo(w, h, d), mat);
   m.position.set(x, y, z);
   m.castShadow = cast;
   m.receiveShadow = receive;
   return m;
+}
+
+// Merge all static meshes of a building into one mesh per (material, shadow flags) bucket.
+// Hundreds of tiny draw calls per building collapse to a few dozen.
+const _bakeMat = new THREE.Matrix4();
+function bakeStaticMeshes(root, skipRoots = []) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const buckets = new Map();
+
+  const isSkipped = (o) => {
+    for (let p = o; p && p !== root; p = p.parent) {
+      if (skipRoots.includes(p)) return true;
+    }
+    return false;
+  };
+
+  root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || !o.geometry || Array.isArray(o.material)) return;
+    if (isSkipped(o)) return;
+    const geo = o.geometry;
+    const attrs = geo.attributes;
+    if (!attrs.position || !attrs.normal || !attrs.uv) return;
+
+    const key = `${o.material.uuid}|${o.castShadow ? 1 : 0}|${o.receiveShadow ? 1 : 0}|${geo.index ? 'i' : 'n'}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { material: o.material, cast: o.castShadow, receive: o.receiveShadow, geos: [], meshes: [] };
+      buckets.set(key, b);
+    }
+    const g = geo.clone();
+    for (const name of Object.keys(g.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    }
+    g.clearGroups();
+    _bakeMat.multiplyMatrices(inv, o.matrixWorld);
+    g.applyMatrix4(_bakeMat);
+    b.geos.push(g);
+    b.meshes.push(o);
+  });
+
+  for (const b of buckets.values()) {
+    const merged = b.geos.length > 0 ? mergeGeometries(b.geos, false) : null;
+    for (const g of b.geos) g.dispose();
+    if (!merged) continue;
+    for (const o of b.meshes) {
+      if (o.parent) o.parent.remove(o);
+      if (!o.geometry.userData || !o.geometry.userData.shared) o.geometry.dispose();
+    }
+    const mesh = new THREE.Mesh(merged, b.material);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = b.receive;
+    root.add(mesh);
+  }
+}
+
+// Trees are generated one per frame (nearest first) after the village appears, instead of
+// blocking load while every home's Christmas tree is built up front.
+function queueTree(parent, px, py, pz, treeRng, detail, scaleMult, range) {
+  const isRoot = parent === villageGroup;
+  pendingTrees.push({
+    parent,
+    px,
+    py,
+    pz,
+    treeRng,
+    detail,
+    scaleMult,
+    range2: range * range,
+    wx: isRoot ? px : parent.position.x,
+    wz: isRoot ? pz : parent.position.z,
+  });
+}
+
+function processTreeQueue() {
+  if (pendingTrees.length === 0) return;
+  let bi = 0;
+  let bd = Infinity;
+  for (let i = 0; i < pendingTrees.length; i++) {
+    const q = pendingTrees[i];
+    const d2 = (playerPos.x - q.wx) ** 2 + (playerPos.z - q.wz) ** 2;
+    if (d2 < bd) {
+      bd = d2;
+      bi = i;
+    }
+  }
+  const q = pendingTrees.splice(bi, 1)[0];
+  const tree = buildRandomizedLivingRoomTree(q.treeRng, q.detail);
+  tree.group.position.set(q.px, q.py, q.pz);
+  if (q.scaleMult !== 1) tree.group.scale.multiplyScalar(q.scaleMult);
+  q.parent.add(tree.group);
+  treeUpdaters.push({ tree, group: tree.group, wx: q.wx, wz: q.wz, range2: q.range2 });
 }
 
 function addLocalWall(parent, colliders, w, h, d, mat, x, y, z, cast = true) {
@@ -697,11 +836,11 @@ function addWreath(parent, x, y, z, rotY = 0) {
   wg.rotation.y = rotY;
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.24, 0.065, 8, 16),
-    new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.85 })
+    sharedMat({ color: '#14532d', roughness: 0.85 })
   );
   const bow = new THREE.Mesh(
     new THREE.BoxGeometry(0.14, 0.1, 0.06),
-    new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 })
+    sharedMat({ color: '#dc2626', roughness: 0.45 })
   );
   bow.position.set(0, 0.24, 0.05);
   wg.add(ring, bow);
@@ -712,8 +851,8 @@ function addWallWindow(parent, x, y, z, w, h, rotY = 0, glassColor = '#ffe4a8') 
   const g = new THREE.Group();
   g.position.set(x, y, z);
   g.rotation.y = rotY;
-  const frameMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.5 });
-  const glassMat = new THREE.MeshStandardMaterial({
+  const frameMat = sharedMat({ color: '#f1f5f9', roughness: 0.5 });
+  const glassMat = sharedMat({
     color: glassColor,
     emissive: glassColor,
     emissiveIntensity: 0.35,
@@ -735,8 +874,8 @@ function addWallWindow(parent, x, y, z, w, h, rotY = 0, glassColor = '#ffe4a8') 
 }
 
 function addFramedArt(parent, x, y, z, rotY, codeString) {
-  const frameMat = new THREE.MeshStandardMaterial({ color: '#b0893e', roughness: 0.38, metalness: 0.55 });
-  const artMat = new THREE.MeshStandardMaterial({
+  const frameMat = sharedMat({ color: '#b0893e', roughness: 0.38, metalness: 0.55 });
+  const artMat = sharedMat({
     map: createPaintingTexture(codeString),
     roughness: 0.6,
   });
@@ -753,12 +892,12 @@ function addFramedArt(parent, x, y, z, rotY, codeString) {
 function addPendantLight(parent, x, yTop, color = '#ffe3a3') {
   const cord = new THREE.Mesh(
     new THREE.CylinderGeometry(0.015, 0.015, 0.55, 6),
-    new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.7 })
+    sharedMat({ color: '#1f2937', roughness: 0.7 })
   );
   cord.position.set(x.x, yTop - 0.275, x.z);
   const bulb = new THREE.Mesh(
     new THREE.SphereGeometry(0.14, 10, 8),
-    new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 1.6, roughness: 0.2 })
+    sharedMat({ color, emissive: color, emissiveIntensity: 1.6, roughness: 0.2 })
   );
   bulb.position.set(x.x, yTop - 0.58, x.z);
   parent.add(cord, bulb);
@@ -768,14 +907,14 @@ function addRoofAndTrim(parent, w, d, H, roofColor, trimColor, style) {
   const overhang = 0.55;
   const rw = w + overhang * 2;
   const rd = d + overhang * 2;
-  const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.88 });
-  const snowMat = new THREE.MeshStandardMaterial({ color: '#eef4ff', roughness: 0.82 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.65 });
+  const roofMat = sharedMat({ color: roofColor, roughness: 0.88 });
+  const snowMat = sharedMat({ color: '#eef4ff', roughness: 0.82 });
+  const trimMat = sharedMat({ color: trimColor, roughness: 0.65 });
 
   // Flat ceiling inside
   const ceil = new THREE.Mesh(
     new THREE.BoxGeometry(w + 0.1, 0.14, d + 0.1),
-    new THREE.MeshStandardMaterial({ color: '#ede7dd', roughness: 0.9 })
+    sharedMat({ color: '#ede7dd', roughness: 0.9 })
   );
   ceil.position.y = H + 0.05;
   parent.add(ceil);
@@ -813,7 +952,7 @@ function addRoofAndTrim(parent, w, d, H, roofColor, trimColor, style) {
   parent.add(leftSnow, rightSnow);
 
   // Brick Chimney
-  const chim = makeBox(0.85, 1.8, 0.85, new THREE.MeshStandardMaterial({ color: '#6b2f26', roughness: 0.92 }), -w * 0.28, H + peakH * 0.65, -d * 0.22, true);
+  const chim = makeBox(0.85, 1.8, 0.85, sharedMat({ color: '#6b2f26', roughness: 0.92 }), -w * 0.28, H + peakH * 0.65, -d * 0.22, true);
   parent.add(chim);
 }
 
@@ -837,14 +976,14 @@ function createBuildingShell(def, x, z, rotY, isShop, rng) {
   const halfD = d / 2;
   const colliders = [];
 
-  const extMat = new THREE.MeshStandardMaterial({ color: def.ext, roughness: 0.85 });
-  const inMat = new THREE.MeshStandardMaterial({ color: def.wallIn, roughness: 0.88, side: THREE.DoubleSide });
-  const floorMat = new THREE.MeshStandardMaterial({ color: def.floor, roughness: 0.72 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: def.trim, roughness: 0.6 });
+  const extMat = sharedMat({ color: def.ext, roughness: 0.85 });
+  const inMat = sharedMat({ color: def.wallIn, roughness: 0.88, side: THREE.DoubleSide });
+  const floorMat = sharedMat({ color: def.floor, roughness: 0.72 });
+  const trimMat = sharedMat({ color: def.trim, roughness: 0.6 });
 
   // Foundation floor & front entry step
   bGroup.add(makeBox(w, 0.16, d, floorMat, 0, 0.0, 0, false, true));
-  bGroup.add(makeBox(2.2, 0.08, 1.0, new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.9 }), 0, 0.02, halfD + 0.5));
+  bGroup.add(makeBox(2.2, 0.08, 1.0, sharedMat({ color: '#64748b', roughness: 0.9 }), 0, 0.02, halfD + 0.5));
 
   // Exterior walls with front doorway at x=0 (width 1.3m, height 2.35m)
   const doorW = 1.32;
@@ -883,14 +1022,14 @@ function createBuildingShell(def, x, z, rotY, isShop, rng) {
   // Hinged Front Door
   const doorPivot = new THREE.Group();
   doorPivot.position.set(-doorW / 2 + 0.02, 0.08, halfD - WT / 2);
-  const doorMat = new THREE.MeshStandardMaterial({
+  const doorMat = sharedMat({
     color: isShop ? '#451a03' : ['#6b1d1d', '#1e3a2f', '#3b2416', '#1e293b'][Math.floor(rng() * 4)],
     roughness: 0.55,
   });
   const doorLeaf = makeBox(doorW - 0.06, doorH - 0.04, 0.08, doorMat, (doorW - 0.06) / 2, (doorH - 0.04) / 2, 0, true);
   const knob = new THREE.Mesh(
     new THREE.SphereGeometry(0.055, 8, 8),
-    new THREE.MeshStandardMaterial({ color: '#f59e0b', metalness: 0.85, roughness: 0.25 })
+    sharedMat({ color: '#f59e0b', metalness: 0.85, roughness: 0.25 })
   );
   knob.position.set(doorW - 0.22, 1.02, 0.07);
   const knobIn = knob.clone();
@@ -935,7 +1074,7 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
 
   // Porch pillars on Colonial / Victorian
   if (styleDef.style === 'colonial' || styleDef.style === 'victorian') {
-    const pMat = new THREE.MeshStandardMaterial({ color: styleDef.trim, roughness: 0.55 });
+    const pMat = sharedMat({ color: styleDef.trim, roughness: 0.55 });
     bGroup.add(makeBox(0.16, 2.55, 0.16, pMat, -1.25, 1.35, halfD + 0.85, true));
     bGroup.add(makeBox(0.16, 2.55, 0.16, pMat, 1.25, 1.35, halfD + 0.85, true));
     bGroup.add(makeBox(3.1, 0.18, 1.2, pMat, 0, 2.66, halfD + 0.52));
@@ -955,13 +1094,10 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
 
   // ----- LIVING ROOM (Front Half) -----
   // Randomized Christmas Tree using existing project generators (NO fire, NO village, NO train!)
-  const livingTree = buildRandomizedLivingRoomTree(rng, selectedDetail);
   const treeSide = rng() < 0.5 ? -1 : 1;
   const treeX = treeSide * (halfW - 1.95);
   const treeZ = halfD - 2.05;
-  livingTree.group.position.set(treeX, 0.08, treeZ);
-  bGroup.add(livingTree.group);
-  treeUpdaters.push(livingTree);
+  queueTree(bGroup, treeX, 0.08, treeZ, createRNG(Math.floor(rng() * 1e9)), selectedDetail, 1, 26);
   colliders.push({
     minX: treeX - 0.85,
     maxX: treeX + 0.85,
@@ -974,11 +1110,11 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
   const fpSide = -treeSide;
   const fpX = fpSide * (halfW - WT - 0.35);
   const fpZ = 2.05;
-  const brickMat = new THREE.MeshStandardMaterial({ color: '#6b3428', roughness: 0.92 });
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#4e2f1d', roughness: 0.65 });
+  const brickMat = sharedMat({ color: '#6b3428', roughness: 0.92 });
+  const woodMat = sharedMat({ color: '#4e2f1d', roughness: 0.65 });
   bGroup.add(makeBox(0.65, 1.35, 1.85, brickMat, fpX, 0.75, fpZ));
   bGroup.add(makeBox(0.75, 0.14, 2.05, woodMat, fpX, 1.46, fpZ));
-  const hearthGlow = makeBox(0.32, 0.55, 0.95, new THREE.MeshStandardMaterial({
+  const hearthGlow = makeBox(0.32, 0.55, 0.95, sharedMat({
     color: '#ff9436',
     emissive: '#ff5d14',
     emissiveIntensity: 1.5,
@@ -989,12 +1125,12 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
 
   // Living Room Rug
   const rugColors = ['#7f1d1d', '#1e3a5f', '#14532d', '#581c87'];
-  const rug = makeBox(3.4, 0.025, 2.6, new THREE.MeshStandardMaterial({ color: rugColors[idx % rugColors.length], roughness: 0.95 }), fpSide * 2.4, 0.09, fpZ);
+  const rug = makeBox(3.4, 0.025, 2.6, sharedMat({ color: rugColors[idx % rugColors.length], roughness: 0.95 }), fpSide * 2.4, 0.09, fpZ);
   bGroup.add(rug);
 
   // Sofa facing fireplace
   const sofaColor = ['#991b1b', '#334155', '#166534', '#78350f'][Math.floor(rng() * 4)];
-  const sofaMat = new THREE.MeshStandardMaterial({ color: sofaColor, roughness: 0.85 });
+  const sofaMat = sharedMat({ color: sofaColor, roughness: 0.85 });
   const sofaX = fpSide * 1.45;
   bGroup.add(makeBox(0.85, 0.48, 2.1, sofaMat, sofaX, 0.32, fpZ));
   bGroup.add(makeBox(0.24, 0.52, 2.1, sofaMat, sofaX - fpSide * 0.32, 0.72, fpZ));
@@ -1023,10 +1159,10 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
   addPendantLight(bGroup, { x: 0, z: 2.2 }, H);
 
   // ----- KITCHEN & DINING (Back-Left Room) -----
-  const kFloor = makeBox(halfW - WT, 0.02, halfD + partZ - WT, new THREE.MeshStandardMaterial({ color: '#d6d3cd', roughness: 0.55 }), -halfW / 2, 0.085, (partZ - halfD) / 2);
+  const kFloor = makeBox(halfW - WT, 0.02, halfD + partZ - WT, sharedMat({ color: '#d6d3cd', roughness: 0.55 }), -halfW / 2, 0.085, (partZ - halfD) / 2);
   bGroup.add(kFloor);
-  const counterMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.45 });
-  const cabMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.65 });
+  const counterMat = sharedMat({ color: '#f1f5f9', roughness: 0.45 });
+  const cabMat = sharedMat({ color: '#475569', roughness: 0.65 });
   bGroup.add(makeBox(3.4, 0.88, 0.75, cabMat, -halfW + 2.1, 0.52, -halfD + WT + 0.45));
   bGroup.add(makeBox(3.48, 0.07, 0.82, counterMat, -halfW + 2.1, 0.99, -halfD + WT + 0.45));
   colliders.push({
@@ -1037,7 +1173,7 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
     enabled: true,
   });
   // Fridge
-  bGroup.add(makeBox(0.85, 2.05, 0.8, new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.4, roughness: 0.35 }), -halfW + WT + 0.5, 1.1, -halfD + WT + 1.55));
+  bGroup.add(makeBox(0.85, 2.05, 0.8, sharedMat({ color: '#cbd5e1', metalness: 0.4, roughness: 0.35 }), -halfW + WT + 0.5, 1.1, -halfD + WT + 1.55));
   // Dining Table & Chairs
   const dtX = -halfW * 0.5;
   const dtZ = -2.25;
@@ -1060,10 +1196,10 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
   const bZ = -halfD + WT + 1.45;
   const quiltColor = ['#b91c1c', '#1d4ed8', '#15803d', '#6d28d9'][Math.floor(rng() * 4)];
   bGroup.add(makeBox(1.75, 0.42, 2.15, woodMat, bX, 0.29, bZ));
-  bGroup.add(makeBox(1.66, 0.26, 2.02, new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9 }), bX, 0.58, bZ));
-  bGroup.add(makeBox(1.68, 0.18, 1.4, new THREE.MeshStandardMaterial({ color: quiltColor, roughness: 0.85 }), bX, 0.65, bZ + 0.28));
-  bGroup.add(makeBox(0.62, 0.15, 0.42, new THREE.MeshStandardMaterial({ color: '#fef9c3', roughness: 0.9 }), bX - 0.4, 0.76, bZ - 0.72));
-  bGroup.add(makeBox(0.62, 0.15, 0.42, new THREE.MeshStandardMaterial({ color: '#fef9c3', roughness: 0.9 }), bX + 0.4, 0.76, bZ - 0.72));
+  bGroup.add(makeBox(1.66, 0.26, 2.02, sharedMat({ color: '#f8fafc', roughness: 0.9 }), bX, 0.58, bZ));
+  bGroup.add(makeBox(1.68, 0.18, 1.4, sharedMat({ color: quiltColor, roughness: 0.85 }), bX, 0.65, bZ + 0.28));
+  bGroup.add(makeBox(0.62, 0.15, 0.42, sharedMat({ color: '#fef9c3', roughness: 0.9 }), bX - 0.4, 0.76, bZ - 0.72));
+  bGroup.add(makeBox(0.62, 0.15, 0.42, sharedMat({ color: '#fef9c3', roughness: 0.9 }), bX + 0.4, 0.76, bZ - 0.72));
   bGroup.add(makeBox(1.8, 1.05, 0.14, woodMat, bX, 0.72, bZ - 1.05));
   colliders.push({
     minX: bX - 0.9,
@@ -1095,6 +1231,7 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
     )
   );
 
+  bakeStaticMeshes(bGroup, [doorRecord.pivot]);
   villageGroup.add(bGroup);
 
   const interiorLights = [
@@ -1143,13 +1280,13 @@ function buildShop(def, x, z, rotY, rng) {
   const signTex = createSignTexture(def.name, '#1e1610', '#fde68a', '#d4af37');
   const signMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(5.8, 0.86),
-    new THREE.MeshStandardMaterial({ map: signTex, emissive: '#593b12', emissiveMap: signTex, emissiveIntensity: 0.42, roughness: 0.42 })
+    sharedMat({ map: signTex, emissive: '#593b12', emissiveMap: signTex, emissiveIntensity: 0.42, roughness: 0.42 })
   );
   signMesh.position.set(0, H + 0.56, halfD + 0.58);
   bGroup.add(signMesh);
 
   const awnTex = createAwningTexture(def.awningA, def.awningB);
-  const awning = makeBox(w - 0.8, 0.1, 1.35, new THREE.MeshStandardMaterial({ map: awnTex, roughness: 0.8 }), 0, 2.58, halfD + 0.62);
+  const awning = makeBox(w - 0.8, 0.1, 1.35, sharedMat({ map: awnTex, roughness: 0.8 }), 0, 2.58, halfD + 0.62);
   awning.rotation.x = 0.28;
   bGroup.add(awning);
 
@@ -1161,8 +1298,8 @@ function buildShop(def, x, z, rotY, rng) {
   addLocalWall(bGroup, colliders, pSideW, H, 0.16, inMat, archW / 2 + pSideW / 2, H / 2 + 0.08, partZ, false);
   bGroup.add(makeBox(archW, 0.78, 0.16, inMat, 0, H - 0.31, partZ));
 
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.65 });
-  const counterTopMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.35 });
+  const woodMat = sharedMat({ color: '#5c3a21', roughness: 0.65 });
+  const counterTopMat = sharedMat({ color: '#f1f5f9', roughness: 0.35 });
 
   // Main storefront counter along the left side
   const cntX = -halfW + 1.55;
@@ -1176,7 +1313,7 @@ function buildShop(def, x, z, rotY, rng) {
     for (let i = 0; i < 4; i++) {
       const cake = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.18, 0.14, 12),
-        new THREE.MeshStandardMaterial({ color: cakeColors[i], roughness: 0.6 })
+        sharedMat({ color: cakeColors[i], roughness: 0.6 })
       );
       cake.position.set(cntX, 1.18, 0.5 + i * 0.85);
       bGroup.add(cake);
@@ -1185,20 +1322,20 @@ function buildShop(def, x, z, rotY, rng) {
     bGroup.add(makeBox(1.1, 0.07, 1.1, woodMat, halfW - 2.1, 0.78, 1.9));
     bGroup.add(makeBox(0.14, 0.7, 0.14, woodMat, halfW - 2.1, 0.43, 1.9));
     // Back room ovens
-    bGroup.add(makeBox(2.2, 1.8, 0.9, new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.6, roughness: 0.35 }), -halfW + 2.4, 0.98, -halfD + 0.8));
+    bGroup.add(makeBox(2.2, 1.8, 0.9, sharedMat({ color: '#334155', metalness: 0.6, roughness: 0.35 }), -halfW + 2.4, 0.98, -halfD + 0.8));
     bGroup.add(makeBox(2.4, 0.85, 1.0, woodMat, halfW - 2.5, 0.5, -halfD + 1.8));
   } else if (def.kind === 'toys') {
     const toyColors = ['#ef4444', '#3b82f6', '#eab308', '#22c55e', '#a855f7'];
     for (let s = 0; s < 3; s++) {
       const zPos = 0.6 + s * 1.1;
-      const box = makeBox(0.32, 0.32, 0.32, new THREE.MeshStandardMaterial({ color: toyColors[s % toyColors.length], roughness: 0.45 }), cntX, 1.27, zPos);
+      const box = makeBox(0.32, 0.32, 0.32, sharedMat({ color: toyColors[s % toyColors.length], roughness: 0.45 }), cntX, 1.27, zPos);
       bGroup.add(box);
     }
     // Shelving unit on right wall
     bGroup.add(makeBox(0.55, 2.2, 3.6, woodMat, halfW - WT - 0.35, 1.18, 1.7));
     for (let r = 0; r < 3; r++) {
       for (let c = 0; c < 4; c++) {
-        bGroup.add(makeBox(0.28, 0.28, 0.28, new THREE.MeshStandardMaterial({ color: toyColors[(r + c) % toyColors.length], roughness: 0.4 }), halfW - WT - 0.55, 0.6 + r * 0.65, 0.4 + c * 0.82));
+        bGroup.add(makeBox(0.28, 0.28, 0.28, sharedMat({ color: toyColors[(r + c) % toyColors.length], roughness: 0.4 }), halfW - WT - 0.55, 0.6 + r * 0.65, 0.4 + c * 0.82));
       }
     }
     // Back stockroom shelves
@@ -1209,13 +1346,13 @@ function buildShop(def, x, z, rotY, rng) {
     bGroup.add(makeBox(0.5, 2.6, 4.2, woodMat, halfW - WT - 0.35, 1.38, 1.7));
     for (let r = 0; r < 4; r++) {
       for (let c = 0; c < 7; c++) {
-        bGroup.add(makeBox(0.22, 0.32, 0.14, new THREE.MeshStandardMaterial({ color: bookColors[(r + c) % bookColors.length], roughness: 0.85 }), halfW - WT - 0.55, 0.45 + r * 0.56, 0.1 + c * 0.52));
+        bGroup.add(makeBox(0.22, 0.32, 0.14, sharedMat({ color: bookColors[(r + c) % bookColors.length], roughness: 0.85 }), halfW - WT - 0.55, 0.45 + r * 0.56, 0.1 + c * 0.52));
       }
     }
     // Espresso machine on counter
-    bGroup.add(makeBox(0.55, 0.55, 0.45, new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.8, roughness: 0.25 }), cntX, 1.38, 1.5));
+    bGroup.add(makeBox(0.55, 0.55, 0.45, sharedMat({ color: '#94a3b8', metalness: 0.8, roughness: 0.25 }), cntX, 1.38, 1.5));
     // Back reading lounge armchairs
-    const chairMat = new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.88 });
+    const chairMat = sharedMat({ color: '#7c2d12', roughness: 0.88 });
     bGroup.add(makeBox(0.95, 0.75, 0.95, chairMat, -2.5, 0.45, -halfD + 1.8));
     bGroup.add(makeBox(0.95, 0.75, 0.95, chairMat, 2.5, 0.45, -halfD + 1.8));
   } else {
@@ -1223,7 +1360,7 @@ function buildShop(def, x, z, rotY, rng) {
     const giftColors = ['#dc2626', '#16a34a', '#2563eb', '#eab308', '#db2777'];
     for (let i = 0; i < 6; i++) {
       const col = giftColors[i % giftColors.length];
-      bGroup.add(makeBox(0.36, 0.28, 0.36, new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 }), halfW - 2.1 + (i % 2) * 0.55, 0.98 + Math.floor(i / 2) * 0.29, 1.8));
+      bGroup.add(makeBox(0.36, 0.28, 0.36, sharedMat({ color: col, roughness: 0.45 }), halfW - 2.1 + (i % 2) * 0.55, 0.98 + Math.floor(i / 2) * 0.29, 1.8));
     }
     bGroup.add(makeBox(1.6, 0.08, 1.2, woodMat, halfW - 1.85, 0.8, 1.8));
     // Back wrapping table
@@ -1251,6 +1388,7 @@ function buildShop(def, x, z, rotY, rng) {
     )
   );
 
+  bakeStaticMeshes(bGroup, [doorRecord.pivot]);
   villageGroup.add(bGroup);
 
   const interiorLights = [
@@ -1276,6 +1414,23 @@ function buildShop(def, x, z, rotY, rng) {
   buildings.push(record);
 }
 
+// Perimeter background uses its own RNG stream so switching backgrounds never reshuffles the
+// village layout, and can be swapped without rebuilding the whole village.
+function applyPerimeterBackground(seed) {
+  if (bgUpdater && bgUpdater.group) {
+    villageGroup.remove(bgUpdater.group);
+    disposeGroup(bgUpdater.group);
+  }
+  const bgRng = createRNG((seed ^ 0x9e3779b1) >>> 0);
+  activeBgType =
+    selectedBgChoice === 'random'
+      ? BG_OPTIONS[Math.floor(bgRng() * BG_OPTIONS.length)]
+      : selectedBgChoice;
+  bgUpdater = buildPerimeterBackground(activeBgType, bgRng);
+  villageGroup.add(bgUpdater.group);
+  if (bgLabelEl) bgLabelEl.textContent = BG_LABELS[activeBgType] || activeBgType;
+}
+
 // ---------- Build Village Environment (Streets, Plaza, Lamp Posts, Trees) ----------
 function buildVillage(seed) {
   disposeGroup(villageGroup);
@@ -1283,6 +1438,8 @@ function buildVillage(seed) {
   buildings = [];
   doors = [];
   treeUpdaters = [];
+  pendingTrees = [];
+  bgUpdater = null;
   orbs = [];
   orbsFound = 0;
   nearbyDoor = null;
@@ -1290,18 +1447,11 @@ function buildVillage(seed) {
   const rng = createRNG(seed);
   seedEl.textContent = `Seed #${seed}`;
 
-  // Pick perimeter 3D background (Random or user-selected)
-  activeBgType =
-    selectedBgChoice === 'random'
-      ? BG_OPTIONS[Math.floor(rng() * BG_OPTIONS.length)]
-      : selectedBgChoice;
-  bgUpdater = buildPerimeterBackground(activeBgType, rng);
-  villageGroup.add(bgUpdater.group);
-  if (bgLabelEl) bgLabelEl.textContent = BG_LABELS[activeBgType] || activeBgType;
+  applyPerimeterBackground(seed);
 
   // Streets & Sidewalks
-  const roadMat = new THREE.MeshStandardMaterial({ color: '#273142', roughness: 0.88 });
-  const sidewalkMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.85 });
+  const roadMat = sharedMat({ color: '#273142', roughness: 0.88 });
+  const sidewalkMat = sharedMat({ color: '#94a3b8', roughness: 0.85 });
   const stripeMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0' });
 
   // Main Street (East-West)
@@ -1327,16 +1477,12 @@ function buildVillage(seed) {
   // Central Town Square roundabout feature (small stone planter + festive lamp sculpture)
   const plaza = new THREE.Mesh(
     new THREE.CylinderGeometry(3.2, 3.4, 0.14, 24),
-    new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.8 })
+    sharedMat({ color: '#cbd5e1', roughness: 0.8 })
   );
   plaza.position.set(0, 0.07, 0);
   villageGroup.add(plaza);
 
-  const plazaTree = buildRandomizedLivingRoomTree(rng, 'low');
-  plazaTree.group.scale.multiplyScalar(1.95);
-  plazaTree.group.position.set(0, 0.14, 0);
-  villageGroup.add(plazaTree.group);
-  treeUpdaters.push(plazaTree);
+  queueTree(villageGroup, 0, 0.14, 0, createRNG(Math.floor(rng() * 1e9)), 'low', 1.95, 70);
 
   // Shuffle house styles per seed for fresh neighborhoods every time
   const lots = [
@@ -1383,9 +1529,9 @@ function buildVillage(seed) {
   }
 
   const poleGeo = new THREE.CylinderGeometry(0.06, 0.09, 3.6, 8);
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#111827', metalness: 0.7, roughness: 0.4 });
+  const poleMat = sharedMat({ color: '#111827', metalness: 0.7, roughness: 0.4 });
   const globeGeo = new THREE.SphereGeometry(0.24, 10, 8);
-  const globeMat = new THREE.MeshStandardMaterial({ color: '#fff3c4', emissive: '#ffcf66', emissiveIntensity: 1.65, roughness: 0.2 });
+  const globeMat = sharedMat({ color: '#fff3c4', emissive: '#ffcf66', emissiveIntensity: 1.65, roughness: 0.2 });
 
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampPostPositions.length);
   const globes = new THREE.InstancedMesh(globeGeo, globeMat, lampPostPositions.length);
@@ -1424,9 +1570,9 @@ function buildVillage(seed) {
   const trunkGeo = new THREE.CylinderGeometry(0.16, 0.24, 1.2, 7);
   const cone1Geo = new THREE.ConeGeometry(1.5, 2.8, 7);
   const cone2Geo = new THREE.ConeGeometry(1.05, 2.2, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: '#452c1e', roughness: 0.9 });
-  const pineMat = new THREE.MeshStandardMaterial({ color: '#1b4332', roughness: 0.85 });
-  const snowConeMat = new THREE.MeshStandardMaterial({ color: '#dce8f5', roughness: 0.88 });
+  const trunkMat = sharedMat({ color: '#452c1e', roughness: 0.9 });
+  const pineMat = sharedMat({ color: '#1b4332', roughness: 0.85 });
+  const snowConeMat = sharedMat({ color: '#dce8f5', roughness: 0.88 });
 
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, treeCoords.length);
   const c1 = new THREE.InstancedMesh(cone1Geo, pineMat, treeCoords.length);
@@ -1476,6 +1622,18 @@ function buildVillage(seed) {
 
   scene.add(villageGroup);
   buildingsEl.textContent = `${buildings.length} buildings`;
+
+  // Pre-compute each door's world position once (used every frame for the interaction prompt)
+  for (const d of doors) {
+    const b = d.building;
+    const cos = Math.cos(b.rotY);
+    const sin = Math.sin(b.rotY);
+    d.wx = b.x + (d.localX * cos + d.localZ * sin);
+    d.wz = b.z + (-d.localX * sin + d.localZ * cos);
+  }
+
+  // Static scene: render the shadow map once for the new layout
+  renderer.shadowMap.needsUpdate = true;
 
   // Spawn player on Main Street facing the plaza & north shops
   playerPos.set(-8.5, 1.65, 2.5);
@@ -1538,16 +1696,13 @@ function getCurrentLocationLabel() {
 
 function findNearestDoor() {
   let best = null;
-  let bestDist = 3.5;
+  let bestDist2 = 3.5 * 3.5;
   for (const d of doors) {
-    const b = d.building;
-    const cos = Math.cos(b.rotY);
-    const sin = Math.sin(b.rotY);
-    const wx = b.x + (d.localX * cos + d.localZ * sin);
-    const wz = b.z + (-d.localX * sin + d.localZ * cos);
-    const dist = Math.hypot(playerPos.x - wx, playerPos.z - wz);
-    if (dist < bestDist) {
-      bestDist = dist;
+    const dx = playerPos.x - d.wx;
+    const dz = playerPos.z - d.wz;
+    const dist2 = dx * dx + dz * dz;
+    if (dist2 < bestDist2) {
+      bestDist2 = dist2;
       best = d;
     }
   }
@@ -1565,7 +1720,7 @@ if (detailSelectEl) {
 if (bgSelectEl) {
   bgSelectEl.addEventListener('change', (e) => {
     selectedBgChoice = e.target.value;
-    buildVillage(currentSeed);
+    applyPerimeterBackground(currentSeed);
   });
 }
 
@@ -1676,6 +1831,8 @@ const clock = new THREE.Clock();
 let frameCount = 0;
 let fpsAccum = 0;
 const _tmpVec = new THREE.Vector3();
+let lastPromptState = null;
+let lastLocationLabel = '';
 
 function animate() {
   requestAnimationFrame(animate);
@@ -1720,22 +1877,29 @@ function animate() {
       d.openFactor += (target - d.openFactor) * Math.min(1, dt * 7.5);
       d.pivot.rotation.y = d.openFactor * Math.PI * 0.52;
       d.collider.enabled = d.openFactor < 0.52;
+      renderer.shadowMap.needsUpdate = true;
     }
   }
 
   // Nearest door prompt
   nearbyDoor = findNearestDoor();
-  if (nearbyDoor) {
-    promptEl.innerHTML = nearbyDoor.open
-      ? 'Press <kbd>Space</kbd> to close door'
-      : 'Press <kbd>Space</kbd> to open door';
-    promptEl.classList.add('visible');
-  } else {
-    promptEl.classList.remove('visible');
+  const promptState = nearbyDoor ? (nearbyDoor.open ? 'close' : 'open') : '';
+  if (promptState !== lastPromptState) {
+    lastPromptState = promptState;
+    if (nearbyDoor) {
+      promptEl.innerHTML = `Press <kbd>Space</kbd> to ${promptState} door`;
+      promptEl.classList.add('visible');
+    } else {
+      promptEl.classList.remove('visible');
+    }
   }
 
-  // Location label
-  locationEl.textContent = getCurrentLocationLabel();
+  // Location label (DOM only touched when it changes)
+  const locLabel = getCurrentLocationLabel();
+  if (locLabel !== lastLocationLabel) {
+    lastLocationLabel = locLabel;
+    locationEl.textContent = locLabel;
+  }
 
   // Dynamic pooled interior lights attached to nearest building
   let nearestB = null;
@@ -1769,9 +1933,16 @@ function animate() {
     }
   }
 
-  // Animate trees (lights/toppers/ornaments)
-  for (const tu of treeUpdaters) {
-    tu.update(elapsed, dt);
+  // Build at most one pending Christmas tree per frame (nearest first)
+  processTreeQueue();
+
+  // Only animate (and draw) trees near the player
+  for (const te of treeUpdaters) {
+    const tdx = playerPos.x - te.wx;
+    const tdz = playerPos.z - te.wz;
+    const near = tdx * tdx + tdz * tdz < te.range2;
+    if (te.group.visible !== near) te.group.visible = near;
+    if (near) te.tree.update(elapsed, dt);
   }
 
   // Animate background (e.g. ocean waves)
@@ -1782,8 +1953,11 @@ function animate() {
   // Animate & collect floating Cosmic Orbs
   for (const orb of orbs) {
     if (orb.collected) continue;
-    orb.update(elapsed);
-    if (Math.hypot(playerPos.x - orb.worldX, playerPos.z - orb.worldZ) < 1.55) {
+    const odx = playerPos.x - orb.worldX;
+    const odz = playerPos.z - orb.worldZ;
+    const od2 = odx * odx + odz * odz;
+    if (od2 < 2025) orb.update(elapsed);
+    if (od2 < 2.4025) {
       orb.collected = true;
       orb.group.visible = false;
       orbsFound++;

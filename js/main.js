@@ -1482,6 +1482,12 @@ window.addEventListener('keyup', (e) => {
   if (e.key === 'ArrowRight') trainLookKeys.right = false;
 });
 
+// A key released in another window won't send us a keyup event.
+window.addEventListener('blur', () => {
+  trainLookKeys.left = false;
+  trainLookKeys.right = false;
+});
+
 document.addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement && document.body.classList.contains('ui-hidden')) {
     document.body.classList.remove('ui-hidden');

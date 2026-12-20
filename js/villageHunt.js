@@ -2553,6 +2553,11 @@ window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
 });
 
+// A key released in another window won't send us a keyup event.
+window.addEventListener('blur', () => {
+  for (const code of Object.keys(keys)) keys[code] = false;
+});
+
 if (mapBtn && mapWrapEl) {
   mapBtn.addEventListener('click', () => {
     mapWrapEl.classList.toggle('hidden');

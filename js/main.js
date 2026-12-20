@@ -1158,14 +1158,18 @@ async function loadPresetsList() {
 
 loadPresetsList();
 
+// Built-in presets and local files both replace the same scene.
+let presetLoadId = 0;
+
 presetSelectEl.addEventListener('change', async (e) => {
   const fname = e.target.value;
   if (!fname) return;
+  const id = ++presetLoadId;
   try {
     const res = await fetch(`Presets/${encodeURIComponent(fname)}?t=${Date.now()}`);
     if (res.ok) {
       const data = await res.json();
-      applyScenePresetData(data);
+      if (id === presetLoadId) applyScenePresetData(data);
     }
   } catch (err) {
     console.warn('Failed to load preset:', fname, err);
@@ -1192,14 +1196,13 @@ loadSceneBtnEl.addEventListener('click', () => {
 loadSceneInputEl.addEventListener('change', async (e) => {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
+  const id = ++presetLoadId;
+  loadSceneInputEl.value = '';
   try {
     const text = await file.text();
-    const data = JSON.parse(text);
-    applyScenePresetData(data);
+    if (id === presetLoadId) applyScenePresetData(JSON.parse(text));
   } catch (err) {
     console.warn('Invalid preset JSON file:', err);
-  } finally {
-    loadSceneInputEl.value = '';
   }
 });
 

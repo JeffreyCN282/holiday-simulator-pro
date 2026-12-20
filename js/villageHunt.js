@@ -8,6 +8,7 @@ import {
   generateGarland,
   createTreeSkirt,
 } from './decorationsGenerator.js';
+import { createFireplaceFire } from './fireEffect.js';
 
 const RetroTileEngine = globalThis.RetroTileEngine;
 
@@ -49,6 +50,21 @@ const buildingsEl = document.getElementById('vh-buildings');
 const bgLabelEl = document.getElementById('vh-bg-label');
 const orbCountEl = document.getElementById('vh-orb-count');
 const orbTotalEl = document.getElementById('vh-orb-total');
+const ammoCountEl = document.getElementById('vh-ammo-count');
+const heartsEl = document.getElementById('vh-hearts');
+const stageLabelEl = document.getElementById('vh-stage-label');
+const todLabelEl = document.getElementById('vh-tod-label');
+const weatherLabelEl = document.getElementById('vh-weather-label');
+const stageBannerEl = document.getElementById('vh-stage-banner');
+const stageBannerTitleEl = document.getElementById('vh-stage-banner-title');
+const damageVignetteEl = document.getElementById('vh-damage-vignette');
+const gameOverEl = document.getElementById('vh-gameover');
+const gameOverStatsEl = document.getElementById('vh-gameover-stats');
+const retryBtn = document.getElementById('vh-retry-btn');
+const mapBtn = document.getElementById('vh-map-btn');
+const mapWrapEl = document.getElementById('vh-map-wrap');
+const mapCanvas = document.getElementById('vh-map-canvas');
+const mapCtx = mapCanvas ? mapCanvas.getContext('2d') : null;
 const orbToastEl = document.getElementById('vh-orb-toast');
 const detailSelectEl = document.getElementById('vh-detail-select');
 const bgSelectEl = document.getElementById('vh-bg-select');
@@ -103,7 +119,9 @@ for (let i = 0; i < POOL_LIGHT_COUNT; i++) {
   warmLightPool.push(pl);
 }
 
-// ---------- Sky Stars & Moon (static across regenerations) ----------
+// ---------- Sky Stars & Moon (static across regenerations, toggled by time of day) ----------
+const skyGroup = new THREE.Group();
+scene.add(skyGroup);
 (function buildSky() {
   const starCount = 700;
   const pos = new Float32Array(starCount * 3);
@@ -124,17 +142,17 @@ for (let i = 0; i < POOL_LIGHT_COUNT; i++) {
     sizeAttenuation: false,
     fog: false,
   });
-  scene.add(new THREE.Points(starGeo, starMat));
+  skyGroup.add(new THREE.Points(starGeo, starMat));
 
   const moon = new THREE.Mesh(
     new THREE.SphereGeometry(3.8, 20, 14),
     new THREE.MeshBasicMaterial({ color: '#eef4ff', fog: false })
   );
   moon.position.set(55, 62, -92);
-  scene.add(moon);
+  skyGroup.add(moon);
 })();
 
-// ---------- Falling Snow Particles ----------
+// ---------- Falling Snow & Rain Particles ----------
 const SNOW_COUNT = 900;
 const snowPos = new Float32Array(SNOW_COUNT * 3);
 const snowSpeeds = new Float32Array(SNOW_COUNT);
@@ -158,6 +176,101 @@ const snowMat = new THREE.PointsMaterial({
 });
 const snowPoints = new THREE.Points(snowGeo, snowMat);
 scene.add(snowPoints);
+
+const RAIN_COUNT = 1100;
+const rainPos = new Float32Array(RAIN_COUNT * 6);
+const rainSpeeds = new Float32Array(RAIN_COUNT);
+{
+  const rng = createRNG(4049);
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    const rx = (rng() - 0.5) * 86;
+    const ry = rng() * 22;
+    const rz = (rng() - 0.5) * 86;
+    rainPos[i * 6] = rx;
+    rainPos[i * 6 + 1] = ry;
+    rainPos[i * 6 + 2] = rz;
+    rainPos[i * 6 + 3] = rx;
+    rainPos[i * 6 + 4] = ry - 0.55;
+    rainPos[i * 6 + 5] = rz;
+    rainSpeeds[i] = 14 + rng() * 6;
+  }
+}
+const rainGeo = new THREE.BufferGeometry();
+rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+const rainMat = new THREE.LineBasicMaterial({
+  color: '#93c5fd',
+  transparent: true,
+  opacity: 0.5,
+  depthWrite: false,
+});
+const rainLines = new THREE.LineSegments(rainGeo, rainMat);
+rainLines.visible = false;
+scene.add(rainLines);
+
+// ---------- Time of Day & Weather Presets ----------
+const TOD_OPTIONS = ['day', 'dusk', 'night'];
+const TOD_CONFIG = {
+  day: {
+    label: 'Day',
+    sky: '#7aa7d9',
+    fog: '#9cc0e6',
+    hemiSky: '#e8f3ff',
+    hemiGround: '#5d6b7d',
+    hemiInt: 1.25,
+    dirColor: '#fff5e0',
+    dirInt: 1.15,
+    stars: false,
+  },
+  dusk: {
+    label: 'Dusk',
+    sky: '#3a2d54',
+    fog: '#593d5a',
+    hemiSky: '#f4a261',
+    hemiGround: '#2b2438',
+    hemiInt: 0.92,
+    dirColor: '#ffbe86',
+    dirInt: 0.95,
+    stars: true,
+  },
+  night: {
+    label: 'Night',
+    sky: '#091122',
+    fog: '#0c1730',
+    hemiSky: '#9ec5ff',
+    hemiGround: '#2a3446',
+    hemiInt: 0.92,
+    dirColor: '#d7e6ff',
+    dirInt: 0.85,
+    stars: true,
+  },
+};
+
+const WEATHER_OPTIONS = ['clear', 'snowing', 'raining', 'foggy'];
+const WEATHER_LABELS = {
+  clear: 'Clear',
+  snowing: 'Snowing',
+  raining: 'Raining',
+  foggy: 'Foggy',
+};
+
+function applyAtmosphere(todKey, weatherKey) {
+  const t = TOD_CONFIG[todKey] || TOD_CONFIG.night;
+  scene.background.set(t.sky);
+  scene.fog.color.set(t.fog);
+  hemiLight.color.set(t.hemiSky);
+  hemiLight.groundColor.set(t.hemiGround);
+  hemiLight.intensity = t.hemiInt;
+  moonLight.color.set(t.dirColor);
+  moonLight.intensity = t.dirInt;
+  skyGroup.visible = t.stars && weatherKey !== 'foggy';
+
+  snowPoints.visible = weatherKey === 'snowing';
+  rainLines.visible = weatherKey === 'raining';
+  scene.fog.density = weatherKey === 'foggy' ? 0.038 : weatherKey === 'raining' ? 0.017 : 0.011;
+
+  if (todLabelEl) todLabelEl.textContent = t.label;
+  if (weatherLabelEl) weatherLabelEl.textContent = WEATHER_LABELS[weatherKey] || weatherKey;
+}
 
 // ---------- Helper Textures ----------
 function createSignTexture(title, bg = '#2b1b12', fg = '#fde68a', border = '#d4af37') {
@@ -242,7 +355,7 @@ const MULTI_PALETTES = [
   ['#047857', '#10b981', '#a7f3d0'],
   ['#b45309', '#f59e0b', '#fef3c7'],
 ];
-const TOPPERS = ['star', 'finial', 'snowflake', 'disco', 'bow', 'waterfall', 'none'];
+const TOPPERS = ['star', 'finial', 'snowflake', 'disco', 'bow', 'none'];
 const GARLANDS = ['none', 'gold-tinsel', 'silver-tinsel', 'red-gold-beads', 'pearls', 'popcorn-cranberry'];
 const SKIRTS = ['red-velvet', 'white-fur', 'tartan', 'burlap', 'none'];
 const LIGHT_TYPES = ['mini', 'c9'];
@@ -817,7 +930,7 @@ function processTreeQueue() {
   treeUpdaters.push({ tree, group: tree.group, wx: q.wx, wz: q.wz, range2: q.range2 });
 }
 
-function addLocalWall(parent, colliders, w, h, d, mat, x, y, z, cast = true) {
+function addLocalWall(parent, colliders, w, h, d, mat, x, y, z, cast = true, floor = 'both') {
   const mesh = makeBox(w, h, d, mat, x, y, z, cast, true);
   parent.add(mesh);
   colliders.push({
@@ -826,6 +939,7 @@ function addLocalWall(parent, colliders, w, h, d, mat, x, y, z, cast = true) {
     minZ: z - d / 2,
     maxZ: z + d / 2,
     enabled: true,
+    floor,
   });
   return mesh;
 }
@@ -964,11 +1078,11 @@ const HOUSE_STYLES = [
   { label: 'Victorian Manor', ext: '#4e675d', trim: '#fef3c7', roof: '#2f2936', floor: '#5b3924', wallIn: '#e8e2ea', style: 'victorian', w: 12.6, d: 10.4 },
 ];
 
-function createBuildingShell(def, x, z, rotY, isShop, rng) {
+function createBuildingShell(def, x, z, rotY, isShop, rng, wallH = 3.25) {
   const bGroup = new THREE.Group();
   bGroup.position.set(x, 0, z);
   bGroup.rotation.y = rotY;
-  const H = 3.25;
+  const H = wallH;
   const WT = 0.22;
   const w = def.w;
   const d = def.d;
@@ -1044,6 +1158,7 @@ function createBuildingShell(def, x, z, rotY, isShop, rng) {
     minZ: halfD - WT - 0.08,
     maxZ: halfD + 0.08,
     enabled: true,
+    floor: 'down',
   };
   colliders.push(doorCollider);
 
@@ -1063,14 +1178,32 @@ function createBuildingShell(def, x, z, rotY, isShop, rng) {
 }
 
 function buildHouse(styleDef, x, z, rotY, rng, idx) {
+  const isTwoStory =
+    styleDef.style === 'colonial' ||
+    styleDef.style === 'victorian' ||
+    (styleDef.style === 'chalet' && rng() < 0.55);
+  const floorH = 3.25;
+  const totalH = isTwoStory ? floorH * 2 : floorH;
   const { bGroup, colliders, doorRecord, H, WT, w, d, halfW, halfD, inMat } = createBuildingShell(
     styleDef,
     x,
     z,
     rotY,
     false,
-    rng
+    rng,
+    totalH
   );
+  const stairZones = [];
+  const upperFloorY = floorH + 0.08;
+  const upperStyle = isTwoStory ? (rng() < 0.5 ? 'loft' : 'bedrooms') : 'none';
+
+  // Second-story exterior windows
+  if (isTwoStory) {
+    addWallWindow(bGroup, -w * 0.29, floorH + 1.65, halfD + 0.02, 1.45, 1.25, 0);
+    addWallWindow(bGroup, w * 0.29, floorH + 1.65, halfD + 0.02, 1.45, 1.25, 0);
+    addWallWindow(bGroup, -halfW - 0.02, floorH + 1.65, 0.2, 1.3, 1.2, -Math.PI / 2);
+    addWallWindow(bGroup, halfW + 0.02, floorH + 1.65, 0.2, 1.3, 1.2, Math.PI / 2);
+  }
 
   // Porch pillars on Colonial / Victorian
   if (styleDef.style === 'colonial' || styleDef.style === 'victorian') {
@@ -1080,30 +1213,38 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
     bGroup.add(makeBox(3.1, 0.18, 1.2, pMat, 0, 2.66, halfD + 0.52));
   }
 
-  // Interior Partition Walls: Front Living Room | Back-Left Kitchen/Dining | Back-Right Bedroom
+  // Interior Partition Walls (Ground Floor): Front Living Room | Back-Left Kitchen/Dining | Back-Right Bedroom
   const partZ = -0.35;
   const archW = 2.0;
   const pSideW = (w - archW) / 2;
-  addLocalWall(bGroup, colliders, pSideW, H, 0.16, inMat, -(archW / 2 + pSideW / 2), H / 2 + 0.08, partZ, false);
-  addLocalWall(bGroup, colliders, pSideW, H, 0.16, inMat, archW / 2 + pSideW / 2, H / 2 + 0.08, partZ, false);
-  bGroup.add(makeBox(archW, 0.8, 0.16, inMat, 0, H - 0.32, partZ));
+  addLocalWall(bGroup, colliders, pSideW, floorH, 0.16, inMat, -(archW / 2 + pSideW / 2), floorH / 2 + 0.08, partZ, false, 'down');
+  if (isTwoStory) {
+    // Leave a wide open stairwell on the right side (x > halfW - 2.05) so the stairs never hit a wall
+    const stairOpenW = 2.05;
+    const rightWallW = Math.max(0.8, pSideW - stairOpenW);
+    addLocalWall(bGroup, colliders, rightWallW, floorH, 0.16, inMat, archW / 2 + rightWallW / 2, floorH / 2 + 0.08, partZ, false, 'down');
+  } else {
+    addLocalWall(bGroup, colliders, pSideW, floorH, 0.16, inMat, archW / 2 + pSideW / 2, floorH / 2 + 0.08, partZ, false, 'down');
+  }
+  bGroup.add(makeBox(archW, 0.8, 0.16, inMat, 0, floorH - 0.32, partZ));
 
   // Divider between Kitchen (left) and Bedroom (right), leaving a 2.0m gap behind the archway
   const divLen = (halfD - 2.35) > 0.5 ? halfD - 2.35 : 2.2;
-  addLocalWall(bGroup, colliders, 0.16, H, divLen, inMat, 0, H / 2 + 0.08, -halfD + WT + divLen / 2, false);
+  addLocalWall(bGroup, colliders, 0.16, floorH, divLen, inMat, 0, floorH / 2 + 0.08, -halfD + WT + divLen / 2, false, 'down');
 
   // ----- LIVING ROOM (Front Half) -----
-  // Randomized Christmas Tree using existing project generators (NO fire, NO village, NO train!)
-  const treeSide = rng() < 0.5 ? -1 : 1;
-  const treeX = treeSide * (halfW - 1.95);
-  const treeZ = halfD - 2.05;
+  // On 2-story houses, keep fireplace on the LEFT wall so the right-side stairs stay completely unobstructed!
+  const treeSide = isTwoStory ? 1 : (rng() < 0.5 ? -1 : 1);
+  const treeX = isTwoStory ? halfW - 2.35 : treeSide * (halfW - 1.95);
+  const treeZ = isTwoStory ? halfD - 1.65 : halfD - 2.05;
   queueTree(bGroup, treeX, 0.08, treeZ, createRNG(Math.floor(rng() * 1e9)), selectedDetail, 1, 26);
   colliders.push({
-    minX: treeX - 0.85,
-    maxX: treeX + 0.85,
-    minZ: treeZ - 0.85,
-    maxZ: treeZ + 0.85,
+    minX: treeX - 0.82,
+    maxX: treeX + 0.82,
+    minZ: treeZ - 0.82,
+    maxZ: treeZ + 0.82,
     enabled: true,
+    floor: 'down',
   });
 
   // Opposite side: cozy fireplace (NOT tree fire!) + rug + sofa + coffee table
@@ -1114,13 +1255,13 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
   const woodMat = sharedMat({ color: '#4e2f1d', roughness: 0.65 });
   bGroup.add(makeBox(0.65, 1.35, 1.85, brickMat, fpX, 0.75, fpZ));
   bGroup.add(makeBox(0.75, 0.14, 2.05, woodMat, fpX, 1.46, fpZ));
-  const hearthGlow = makeBox(0.32, 0.55, 0.95, sharedMat({
-    color: '#ff9436',
-    emissive: '#ff5d14',
-    emissiveIntensity: 1.5,
-    roughness: 0.3,
-  }), fpX - fpSide * 0.22, 0.42, fpZ);
-  bGroup.add(hearthGlow);
+  const hearthBack = makeBox(0.32, 0.55, 0.95, sharedMat({ color: '#1a0e09', roughness: 0.95 }), fpX - fpSide * 0.22, 0.42, fpZ);
+  bGroup.add(hearthBack);
+  const fpFire = createFireplaceFire({ detail: 'low', width: 0.78, height: 0.56 });
+  fpFire.group.position.set(fpX - fpSide * 0.34, 0.16, fpZ);
+  fpFire.group.rotation.y = fpSide > 0 ? -Math.PI / 2 : Math.PI / 2;
+  bGroup.add(fpFire.group);
+  fireplaceUpdaters.push({ fire: fpFire, wx: x, wz: z });
   addFramedArt(bGroup, fpX - fpSide * 0.35, 2.25, fpZ, fpSide > 0 ? -Math.PI / 2 : Math.PI / 2, 'preset=landscape&size=64&currentMode=highcolor');
 
   // Living Room Rug
@@ -1213,25 +1354,100 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
   addFramedArt(bGroup, bX, 2.0, -halfD + WT + 0.05, 0, 'preset=portrait&size=64&currentMode=highcolor');
   addPendantLight(bGroup, { x: halfW * 0.52, z: -2.4 }, H);
 
-  // Spawn 1 hidden cosmic orb inside each house (varied room spots)
+  // Spawn 1 hidden cosmic orb inside each house (including upstairs on 2-story homes!)
   const orbSpots = [
-    { x: -treeSide * 1.4, z: 0.75 },
-    { x: -halfW + 1.5, z: -halfD + 2.3 },
-    { x: halfW - 1.4, z: -1.45 },
+    { x: -treeSide * 1.4, z: 0.75, y: 1.25 },
+    { x: -halfW + 1.5, z: -halfD + 2.3, y: 1.25 },
+    { x: halfW - 1.4, z: -1.45, y: 1.25 },
   ];
+
+  // Build 2nd Story with Walkable Staircase (Loft OR Upper Hallway + Extra Bedrooms)
+  if (isTwoStory) {
+    const slabMat = sharedMat({ color: styleDef.floor, roughness: 0.72 });
+    const railMat = sharedMat({ color: '#4e2f1d', roughness: 0.65 });
+    const stairX = halfW - 1.15;
+    const stairStartZ = 1.65;
+    const stairEndZ = -1.95;
+    const stairW = 1.32;
+    const stepCount = 12;
+
+    // Solid wooden stairs rising from z = +1.65 (y = 0.08) to z = -1.95 (y = upperFloorY)
+    const stepD = Math.abs(stairEndZ - stairStartZ) / stepCount + 0.04;
+    for (let s = 0; s < stepCount; s++) {
+      const frac = (s + 0.5) / stepCount;
+      const sz = stairStartZ + (stairEndZ - stairStartZ) * frac;
+      const sy = 0.08 + (upperFloorY - 0.08) * frac;
+      const treadH = sy - 0.08;
+      bGroup.add(makeBox(stairW, Math.max(0.14, treadH), stepD, woodMat, stairX, 0.08 + Math.max(0.14, treadH) / 2, sz));
+    }
+    stairZones.push({
+      minX: stairX - 0.72,
+      maxX: stairX + 0.72,
+      minZ: stairEndZ - 0.4,
+      maxZ: stairStartZ + 0.3,
+      startZ: stairStartZ,
+      endZ: stairEndZ,
+      startY: 0.08,
+      endY: upperFloorY,
+    });
+
+    // Main upstairs floor slab (leaving stairwell opening on right side x > halfW - 1.9, z in [-2.0, 1.7])
+    const mainSlabW = w - 2.0;
+    const slabZStart = upperStyle === 'loft' ? -halfD : -halfD;
+    const slabZEnd = upperStyle === 'loft' ? 0.35 : halfD;
+    const slabLen = slabZEnd - slabZStart;
+    bGroup.add(makeBox(mainSlabW, 0.14, slabLen, slabMat, -1.0, upperFloorY - 0.07, (slabZStart + slabZEnd) / 2));
+    // Back landing behind top of stairs
+    const backLen = halfD + stairEndZ;
+    bGroup.add(makeBox(2.2, 0.14, backLen, slabMat, stairX, upperFloorY - 0.07, -halfD + backLen / 2));
+
+    if (upperStyle === 'loft') {
+      // Open loft railing overlooking the living room
+      const railZ = slabZEnd - 0.08;
+      bGroup.add(makeBox(mainSlabW, 0.08, 0.08, railMat, -1.0, upperFloorY + 0.92, railZ));
+      addLocalWall(bGroup, colliders, mainSlabW, 0.9, 0.12, railMat, -1.0, upperFloorY + 0.45, railZ, false, 'up');
+      // Cozy loft rug, armchair & lamp
+      bGroup.add(makeBox(3.6, 0.025, 2.4, sharedMat({ color: '#1e3a5f', roughness: 0.95 }), -2.2, upperFloorY + 0.015, -1.9));
+      bGroup.add(makeBox(1.1, 0.72, 1.0, sharedMat({ color: '#7c2d12', roughness: 0.85 }), -2.2, upperFloorY + 0.36, -2.6));
+      addPendantLight(bGroup, { x: -2.2, z: -1.8 }, totalH);
+      orbSpots.push({ x: -2.5, z: -1.6, y: upperFloorY + 1.15 });
+    } else {
+      // Upper Hallway + 2 Additional Bedrooms
+      const hallZ = -0.35;
+      addLocalWall(bGroup, colliders, mainSlabW - 2.0, floorH - 0.15, 0.16, inMat, -2.0, upperFloorY + (floorH - 0.15) / 2, hallZ, false, 'up');
+      // Two bedroom dividers on left & center
+      addLocalWall(bGroup, colliders, 0.16, floorH - 0.15, halfD - 1.8, inMat, -0.5, upperFloorY + (floorH - 0.15) / 2, -halfD + (halfD - 1.8) / 2, false, 'up');
+      // Extra Bedroom 1 (Front-left upstairs)
+      const ub1X = -halfW + 2.2;
+      const ub1Z = 2.4;
+      bGroup.add(makeBox(1.6, 0.42, 2.0, woodMat, ub1X, upperFloorY + 0.21, ub1Z));
+      bGroup.add(makeBox(1.52, 0.2, 1.35, sharedMat({ color: '#1d4ed8', roughness: 0.85 }), ub1X, upperFloorY + 0.48, ub1Z + 0.2));
+      addFramedArt(bGroup, ub1X, upperFloorY + 1.9, halfD - WT - 0.05, Math.PI, 'preset=landscape&size=64&currentMode=highcolor');
+      // Extra Bedroom 2 (Back-left upstairs)
+      const ub2X = -halfW + 2.2;
+      const ub2Z = -halfD + 1.6;
+      bGroup.add(makeBox(1.6, 0.42, 2.0, woodMat, ub2X, upperFloorY + 0.21, ub2Z));
+      bGroup.add(makeBox(1.52, 0.2, 1.35, sharedMat({ color: '#991b1b', roughness: 0.85 }), ub2X, upperFloorY + 0.48, ub2Z + 0.2));
+      addPendantLight(bGroup, { x: -2.0, z: -2.4 }, totalH);
+      addPendantLight(bGroup, { x: -2.0, z: 2.2 }, totalH);
+      orbSpots.push({ x: -halfW + 1.5, z: 2.8, y: upperFloorY + 1.15 });
+      orbSpots.push({ x: -halfW + 1.6, z: -halfD + 2.4, y: upperFloorY + 1.15 });
+    }
+  }
+
   const oSpot = orbSpots[Math.floor(rng() * orbSpots.length)];
   const hCos = Math.cos(rotY);
   const hSin = Math.sin(rotY);
   orbs.push(
     createFloatingCosmicOrb(
       x + (oSpot.x * hCos + oSpot.z * hSin),
-      1.25,
+      oSpot.y,
       z + (-oSpot.x * hSin + oSpot.z * hCos),
       rng
     )
   );
 
-  bakeStaticMeshes(bGroup, [doorRecord.pivot]);
+  bakeStaticMeshes(bGroup, [doorRecord.pivot, fpFire.group]);
   villageGroup.add(bGroup);
 
   const interiorLights = [
@@ -1241,8 +1457,12 @@ function buildHouse(styleDef, x, z, rotY, rng, idx) {
   ];
 
   const record = {
-    name: `${styleDef.label} #${idx + 1}`,
+    name: `${styleDef.label}${isTwoStory ? ' (2F)' : ''} #${idx + 1}`,
     type: 'house',
+    isTwoStory,
+    upperStyle,
+    upperFloorY,
+    stairZones,
     group: bGroup,
     x,
     z,
@@ -1431,6 +1651,298 @@ function applyPerimeterBackground(seed) {
   if (bgLabelEl) bgLabelEl.textContent = BG_LABELS[activeBgType] || activeBgType;
 }
 
+// ---------- Game State (Stages, Lives, Weapons, Enemies, Portal) ----------
+let stageNum = 1;
+let lives = 4;
+let invincibilityTimer = 0;
+let isGameOver = false;
+let snowballAmmo = 0;
+let totalOrbsCollectedRun = 0;
+let currentTod = 'night';
+let currentWeather = 'snowing';
+let fireplaceUpdaters = [];
+let enemies = [];
+let snowballPickups = [];
+let projectiles = [];
+let activePortal = null;
+let stageBannerTimer = null;
+
+function formatStage(n) {
+  return `Stage ${String(n).padStart(2, '0')}`;
+}
+
+function updateHeartsUI() {
+  if (!heartsEl) return;
+  const spans = heartsEl.querySelectorAll('.vh-heart');
+  spans.forEach((sp, i) => sp.classList.toggle('lost', i >= lives));
+}
+
+function updateAmmoUI() {
+  if (ammoCountEl) ammoCountEl.textContent = String(snowballAmmo);
+}
+
+function showStageBanner(n) {
+  if (!stageBannerEl || !stageBannerTitleEl) return;
+  stageBannerTitleEl.textContent = formatStage(n);
+  stageBannerEl.classList.add('visible');
+  clearTimeout(stageBannerTimer);
+  stageBannerTimer = setTimeout(() => {
+    stageBannerEl.classList.remove('visible');
+  }, 3600);
+}
+
+function playGameSfx(kind) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!orbAudioCtx) orbAudioCtx = new AudioCtx();
+    if (orbAudioCtx.state === 'suspended') orbAudioCtx.resume();
+    const now = orbAudioCtx.currentTime;
+    const osc = orbAudioCtx.createOscillator();
+    const gain = orbAudioCtx.createGain();
+    if (kind === 'throw') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.14);
+      gain.gain.setValueAtTime(0.12, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    } else if (kind === 'hit') {
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(110, now + 0.15);
+      gain.gain.setValueAtTime(0.14, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+    } else if (kind === 'hurt') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(180, now);
+      osc.frequency.exponentialRampToValueAtTime(65, now + 0.35);
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.38);
+    } else if (kind === 'pickup') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(760, now);
+      osc.frequency.exponentialRampToValueAtTime(1120, now + 0.1);
+      gain.gain.setValueAtTime(0.1, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    } else if (kind === 'portal') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(260, now);
+      osc.frequency.exponentialRampToValueAtTime(980, now + 0.45);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+    }
+    osc.connect(gain);
+    gain.connect(orbAudioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.55);
+  } catch {
+    // Ignore audio errors
+  }
+}
+
+// ---------- Swirling Portal ----------
+function spawnPortal() {
+  if (activePortal) return;
+  const px = 0;
+  const pz = -8.5;
+  const pGroup = new THREE.Group();
+  pGroup.position.set(px, 2.35, pz);
+
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: '#c084fc',
+    emissive: '#a855f7',
+    emissiveIntensity: 1.9,
+    roughness: 0.2,
+    metalness: 0.6,
+  });
+  const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.75, 0.2, 16, 48), ringMat);
+  pGroup.add(outerRing);
+
+  const swirlMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = vUv - 0.5;
+        float r = length(p) * 2.0;
+        float a = atan(p.y, p.x);
+        float swirl = sin(a * 5.0 + r * 10.0 - uTime * 4.5) * 0.5 + 0.5;
+        float swirl2 = sin(a * 3.0 - r * 7.0 + uTime * 3.0) * 0.5 + 0.5;
+        vec3 col = mix(vec3(0.18, 0.45, 0.98), vec3(0.76, 0.24, 0.98), swirl);
+        col = mix(col, vec3(0.35, 0.96, 0.92), swirl2 * 0.45 * (1.0 - r));
+        float alpha = smoothstep(1.0, 0.72, r) * (0.72 + 0.25 * swirl);
+        gl_FragColor = vec4(col * 1.4, alpha);
+      }
+    `,
+    transparent: true,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(1.68, 40), swirlMat);
+  pGroup.add(disc);
+  villageGroup.add(pGroup);
+
+  activePortal = { group: pGroup, outerRing, swirlMat, x: px, z: pz };
+  playGameSfx('portal');
+  showOrbToast('🌀 All orbs found! A giant portal has opened in Town Square!');
+}
+
+// ---------- Enemies: Evil Robots & Evil Snowmen ----------
+function createRobotEnemy(x, z, rng) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  const bodyMat = sharedMat({ color: '#475569', metalness: 0.75, roughness: 0.35 });
+  const darkMat = sharedMat({ color: '#1e293b', metalness: 0.6, roughness: 0.45 });
+  const eyeMat = sharedMat({ color: '#ff3b30', emissive: '#ef4444', emissiveIntensity: 2.2, roughness: 0.2 });
+
+  g.add(makeBox(0.8, 0.95, 0.55, bodyMat, 0, 1.05, 0, true));
+  g.add(makeBox(0.62, 0.52, 0.52, bodyMat, 0, 1.82, 0, true));
+  g.add(makeBox(0.46, 0.14, 0.08, eyeMat, 0, 1.86, 0.26));
+  g.add(makeBox(0.18, 0.62, 0.18, darkMat, -0.52, 1.15, 0));
+  g.add(makeBox(0.18, 0.62, 0.18, darkMat, 0.52, 1.15, 0));
+  g.add(makeBox(0.22, 0.58, 0.22, darkMat, -0.22, 0.29, 0));
+  g.add(makeBox(0.22, 0.58, 0.22, darkMat, 0.22, 0.29, 0));
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.36, 6), darkMat);
+  ant.position.set(0, 2.24, 0);
+  const antTip = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), eyeMat);
+  antTip.position.set(0, 2.44, 0);
+  g.add(ant, antTip);
+
+  villageGroup.add(g);
+  const angle = rng() * Math.PI * 2;
+  return {
+    kind: 'robot',
+    group: g,
+    x,
+    z,
+    vx: Math.cos(angle),
+    vz: Math.sin(angle),
+    speed: 3.1,
+    dirTimer: 2.0 + rng() * 2.5,
+    hp: 2,
+    hitFlash: 0,
+    alive: true,
+    radius: 0.65,
+    hitHeight: 1.35,
+  };
+}
+
+function createSnowmanEnemy(x, z, rng) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  const snowMat = sharedMat({ color: '#eef4fb', roughness: 0.85 });
+  const coalMat = sharedMat({ color: '#0f172a', roughness: 0.7 });
+  const eyeMat = sharedMat({ color: '#ff2e2e', emissive: '#dc2626', emissiveIntensity: 2.4, roughness: 0.2 });
+  const carrotMat = sharedMat({ color: '#f97316', roughness: 0.65 });
+
+  const s1 = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), snowMat);
+  s1.position.y = 0.56;
+  const s2 = new THREE.Mesh(new THREE.SphereGeometry(0.46, 12, 10), snowMat);
+  s2.position.y = 1.36;
+  const s3 = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), snowMat);
+  s3.position.y = 1.98;
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.055, 6, 6), eyeMat);
+  eyeL.position.set(-0.11, 2.06, 0.27);
+  const eyeR = eyeL.clone();
+  eyeR.position.x = 0.11;
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.28, 7), carrotMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, 1.98, 0.36);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.05, 12), coalMat);
+  brim.position.y = 2.26;
+  const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 0.42, 12), coalMat);
+  hat.position.y = 2.48;
+  g.add(s1, s2, s3, eyeL, eyeR, nose, brim, hat);
+
+  villageGroup.add(g);
+  const angle = rng() * Math.PI * 2;
+  return {
+    kind: 'snowman',
+    group: g,
+    x,
+    z,
+    vx: Math.cos(angle),
+    vz: Math.sin(angle),
+    speed: 2.35,
+    chaseSpeed: 3.85,
+    dirTimer: 2.5 + rng() * 2.5,
+    hp: 1,
+    hitFlash: 0,
+    alive: true,
+    radius: 0.65,
+    hitHeight: 1.45,
+  };
+}
+
+// ---------- Floating Glowing Snowball Weapon Pickups & Projectiles ----------
+const _snowballGeo = new THREE.SphereGeometry(0.18, 12, 10);
+const _snowballPickupMat = new THREE.MeshStandardMaterial({
+  color: '#e0f2fe',
+  emissive: '#38bdf8',
+  emissiveIntensity: 1.3,
+  roughness: 0.2,
+});
+_snowballGeo.userData.shared = true;
+_snowballPickupMat.userData.shared = true;
+
+function spawnSnowballPickup(x, y, z, rng) {
+  const m = new THREE.Mesh(_snowballGeo, _snowballPickupMat);
+  m.position.set(x, y, z);
+  villageGroup.add(m);
+  snowballPickups.push({ mesh: m, x, baseY: y, z, phase: rng() * Math.PI * 2, collected: false });
+}
+
+function throwSnowball() {
+  if (isGameOver || snowballAmmo <= 0) return;
+  snowballAmmo--;
+  updateAmmoUI();
+  playGameSfx('throw');
+
+  const dir = new THREE.Vector3(0, 0, -1).applyEuler(camera.rotation).normalize();
+  const m = new THREE.Mesh(_snowballGeo, _snowballPickupMat);
+  m.scale.setScalar(0.85);
+  m.position.set(
+    camera.position.x + dir.x * 0.6,
+    camera.position.y + dir.y * 0.6 - 0.08,
+    camera.position.z + dir.z * 0.6
+  );
+  villageGroup.add(m);
+  projectiles.push({
+    mesh: m,
+    vx: dir.x * 22,
+    vy: dir.y * 22 + 2.2,
+    vz: dir.z * 22,
+    life: 2.2,
+  });
+}
+
+function damagePlayer() {
+  if (isGameOver || invincibilityTimer > 0) return;
+  lives = Math.max(0, lives - 1);
+  invincibilityTimer = 2.6;
+  updateHeartsUI();
+  playGameSfx('hurt');
+  if (damageVignetteEl) damageVignetteEl.classList.add('pulsing');
+
+  if (lives <= 0) {
+    isGameOver = true;
+    mouseLookActive = false;
+    if (isLocked && document.exitPointerLock) document.exitPointerLock();
+    if (gameOverStatsEl) {
+      gameOverStatsEl.textContent = `You reached ${formatStage(stageNum)} and collected ${totalOrbsCollectedRun} Cosmic Orbs.`;
+    }
+    if (gameOverEl) gameOverEl.classList.remove('hidden');
+  }
+}
+
 // ---------- Build Village Environment (Streets, Plaza, Lamp Posts, Trees) ----------
 function buildVillage(seed) {
   disposeGroup(villageGroup);
@@ -1438,14 +1950,25 @@ function buildVillage(seed) {
   buildings = [];
   doors = [];
   treeUpdaters = [];
+  fireplaceUpdaters = [];
   pendingTrees = [];
   bgUpdater = null;
   orbs = [];
   orbsFound = 0;
+  enemies = [];
+  snowballPickups = [];
+  projectiles = [];
+  activePortal = null;
   nearbyDoor = null;
 
   const rng = createRNG(seed);
   seedEl.textContent = `Seed #${seed}`;
+  if (stageLabelEl) stageLabelEl.textContent = formatStage(stageNum);
+
+  // Randomize Time of Day & Weather per stage
+  currentTod = TOD_OPTIONS[Math.floor(rng() * TOD_OPTIONS.length)];
+  currentWeather = WEATHER_OPTIONS[Math.floor(rng() * WEATHER_OPTIONS.length)];
+  applyAtmosphere(currentTod, currentWeather);
 
   applyPerimeterBackground(seed);
 
@@ -1620,6 +2143,48 @@ function buildVillage(seed) {
   if (orbCountEl) orbCountEl.textContent = '0';
   if (orbTotalEl) orbTotalEl.textContent = String(orbs.length);
 
+  // Spawn abundant floating glowing snowball pickups (26 outdoors across the village)
+  for (let i = 0; i < 26; i++) {
+    let sx = 0;
+    let sz = 0;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      sx = (rng() - 0.5) * 78;
+      sz = (rng() - 0.5) * 68;
+      if (Math.hypot(sx, sz) < 4.5) continue;
+      let hit = false;
+      for (const b of buildings) {
+        if (Math.abs(sx - b.x) < b.halfW + 1.5 && Math.abs(sz - b.z) < b.halfD + 1.5) {
+          hit = true;
+          break;
+        }
+      }
+      if (!hit) break;
+    }
+    spawnSnowballPickup(sx, 1.05, sz, rng);
+  }
+
+  // Spawn enemies (Evil Robots & Evil Snowmen — grows as stageNum increases!)
+  const robotCount = 1 + stageNum;
+  const snowmanCount = 1 + stageNum;
+  const findOpenSpot = () => {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const ex = (rng() - 0.5) * 68;
+      const ez = (rng() - 0.5) * 58;
+      if (Math.hypot(ex - (-8.5), ez - 2.5) < 13) continue;
+      if (Math.hypot(ex, ez) < 5) continue;
+      if (!isEnemyBlocked(ex, ez)) return [ex, ez];
+    }
+    return [16, 2.0];
+  };
+  for (let r = 0; r < robotCount; r++) {
+    const [rx, rz] = findOpenSpot();
+    enemies.push(createRobotEnemy(rx, rz, rng));
+  }
+  for (let s = 0; s < snowmanCount; s++) {
+    const [sx, sz] = findOpenSpot();
+    enemies.push(createSnowmanEnemy(sx, sz, rng));
+  }
+
   scene.add(villageGroup);
   buildingsEl.textContent = `${buildings.length} buildings`;
 
@@ -1655,10 +2220,51 @@ function worldToLocal(b, wx, wz) {
   };
 }
 
+function isEnemyBlocked(nx, nz) {
+  if (Math.abs(nx) > 54 || Math.abs(nz) > 46) return true;
+  if (Math.hypot(nx, nz) < 1.55) return true;
+  for (const b of buildings) {
+    const dx = nx - b.x;
+    const dz = nz - b.z;
+    if (dx * dx + dz * dz > (b.halfW + b.halfD + 2.0) ** 2) continue;
+    const { lx, lz } = worldToLocal(b, nx, nz);
+    // Keep enemies strictly outside every building footprint (even when doors are open)
+    if (Math.abs(lx) < b.halfW + 0.72 && Math.abs(lz) < b.halfD + 0.72) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getFloorHeightAt(wx, wz, currentFootY) {
+  for (const b of buildings) {
+    if (!b.isTwoStory) continue;
+    const dx = wx - b.x;
+    const dz = wz - b.z;
+    if (dx * dx + dz * dz > (b.halfW + b.halfD + 1.5) ** 2) continue;
+    const { lx, lz } = worldToLocal(b, wx, wz);
+    if (Math.abs(lx) > b.halfW || Math.abs(lz) > b.halfD) continue;
+    // Check walkable staircase interpolation
+    for (const sz of b.stairZones) {
+      if (lx >= sz.minX && lx <= sz.maxX && lz >= sz.minZ && lz <= sz.maxZ) {
+        const t = THREE.MathUtils.clamp((lz - sz.startZ) / (sz.endZ - sz.startZ), 0, 1);
+        return sz.startY + (sz.endY - sz.startY) * t;
+      }
+    }
+    // Keep player on 2nd floor when already upstairs
+    if (currentFootY > 1.8) {
+      return b.upperFloorY;
+    }
+  }
+  return 0.08;
+}
+
 function isBlocked(nx, nz) {
   if (Math.abs(nx) > 54 || Math.abs(nz) > 46) return true;
   // Plaza center tree
   if (Math.hypot(nx, nz) < 1.35) return true;
+
+  const isUpstairs = (playerPos.y - 1.65) > 2.0;
 
   for (const b of buildings) {
     const dx = nx - b.x;
@@ -1668,6 +2274,8 @@ function isBlocked(nx, nz) {
     const { lx, lz } = worldToLocal(b, nx, nz);
     for (const c of b.colliders) {
       if (!c.enabled) continue;
+      if (c.floor === 'up' && !isUpstairs) continue;
+      if (c.floor === 'down' && isUpstairs) continue;
       if (
         lx > c.minX - PLAYER_RADIUS &&
         lx < c.maxX + PLAYER_RADIUS &&
@@ -1685,13 +2293,100 @@ function getCurrentLocationLabel() {
   for (const b of buildings) {
     const { lx, lz } = worldToLocal(b, playerPos.x, playerPos.z);
     if (Math.abs(lx) < b.halfW - 0.1 && Math.abs(lz) < b.halfD - 0.1) {
-      return `Inside • ${b.name}`;
+      const fl = b.isTwoStory && (playerPos.y - 1.65) > 1.8 ? ' • 2F' : '';
+      return `Inside • ${b.name}${fl}`;
     }
   }
   if (Math.hypot(playerPos.x, playerPos.z) < 7.5) return 'Outdoor • Town Square';
   if (Math.abs(playerPos.z) < 6.8) return 'Outdoor • Main Street';
   if (Math.abs(playerPos.x) < 6.8) return 'Outdoor • Evergreen Ave';
   return 'Outdoor • Snowy Neighborhood';
+}
+
+function renderMinimap() {
+  if (!mapCtx || !mapWrapEl || mapWrapEl.classList.contains('hidden')) return;
+  const cw = mapCanvas.width;
+  const ch = mapCanvas.height;
+  const scaleX = cw / 112;
+  const scaleZ = ch / 94;
+  const toX = (wx) => cw / 2 + wx * scaleX;
+  const toY = (wz) => ch / 2 + wz * scaleZ;
+
+  mapCtx.clearRect(0, 0, cw, ch);
+  mapCtx.fillStyle = '#0f1b2d';
+  mapCtx.fillRect(0, 0, cw, ch);
+
+  // Streets
+  mapCtx.fillStyle = '#2b3a4f';
+  mapCtx.fillRect(toX(-55), toY(-4.5), 110 * scaleX, 9 * scaleZ);
+  mapCtx.fillRect(toX(-4.5), toY(-46), 9 * scaleX, 92 * scaleZ);
+
+  // Town Square
+  mapCtx.fillStyle = '#475569';
+  mapCtx.beginPath();
+  mapCtx.arc(toX(0), toY(0), 3.4 * scaleX, 0, Math.PI * 2);
+  mapCtx.fill();
+
+  // Buildings
+  for (const b of buildings) {
+    mapCtx.save();
+    mapCtx.translate(toX(b.x), toY(b.z));
+    mapCtx.rotate(-b.rotY);
+    mapCtx.fillStyle = b.type === 'shop' ? '#0f766e' : b.isTwoStory ? '#4f46e5' : '#334155';
+    mapCtx.strokeStyle = 'rgba(255,255,255,0.28)';
+    mapCtx.lineWidth = 1;
+    mapCtx.fillRect(-b.halfW * scaleX, -b.halfD * scaleZ, b.halfW * 2 * scaleX, b.halfD * 2 * scaleZ);
+    mapCtx.strokeRect(-b.halfW * scaleX, -b.halfD * scaleZ, b.halfW * 2 * scaleX, b.halfD * 2 * scaleZ);
+    mapCtx.restore();
+  }
+
+  // Uncollected Cosmic Orbs (bright pulsing purple/gold dots)
+  for (const orb of orbs) {
+    if (orb.collected) continue;
+    const ox = toX(orb.worldX);
+    const oy = toY(orb.worldZ);
+    mapCtx.fillStyle = 'rgba(192, 132, 252, 0.35)';
+    mapCtx.beginPath();
+    mapCtx.arc(ox, oy, 5.2, 0, Math.PI * 2);
+    mapCtx.fill();
+    mapCtx.fillStyle = orb.baseY > 3.0 ? '#fde047' : '#d8b4fe';
+    mapCtx.beginPath();
+    mapCtx.arc(ox, oy, 2.8, 0, Math.PI * 2);
+    mapCtx.fill();
+  }
+
+  // Active Portal
+  if (activePortal) {
+    mapCtx.strokeStyle = '#38bdf8';
+    mapCtx.lineWidth = 2;
+    mapCtx.beginPath();
+    mapCtx.arc(toX(activePortal.x), toY(activePortal.z), 6.5, 0, Math.PI * 2);
+    mapCtx.stroke();
+  }
+
+  // Enemies
+  mapCtx.fillStyle = '#ef4444';
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    mapCtx.beginPath();
+    mapCtx.arc(toX(e.x), toY(e.z), 2.4, 0, Math.PI * 2);
+    mapCtx.fill();
+  }
+
+  // Player arrow
+  const px = toX(playerPos.x);
+  const py = toY(playerPos.z);
+  mapCtx.save();
+  mapCtx.translate(px, py);
+  mapCtx.rotate(-yaw);
+  mapCtx.fillStyle = '#34d399';
+  mapCtx.beginPath();
+  mapCtx.moveTo(0, -5.5);
+  mapCtx.lineTo(4, 4.5);
+  mapCtx.lineTo(-4, 4.5);
+  mapCtx.closePath();
+  mapCtx.fill();
+  mapCtx.restore();
 }
 
 function findNearestDoor() {
@@ -1743,11 +2438,41 @@ function engageMouseLook(clientX, clientY) {
 enterBtn.addEventListener('click', () => {
   overlayEl.classList.add('hidden');
   engageMouseLook();
+  showStageBanner(stageNum);
 });
 
+if (retryBtn) {
+  retryBtn.addEventListener('click', () => {
+    lives = 4;
+    invincibilityTimer = 0;
+    isGameOver = false;
+    snowballAmmo = 0;
+    stageNum = 1;
+    totalOrbsCollectedRun = 0;
+    if (damageVignetteEl) damageVignetteEl.classList.remove('pulsing');
+    if (gameOverEl) gameOverEl.classList.add('hidden');
+    updateHeartsUI();
+    updateAmmoUI();
+    currentSeed = Math.floor(Math.random() * 900000) + 100000;
+    buildVillage(currentSeed);
+    engageMouseLook();
+    showStageBanner(stageNum);
+  });
+}
+
 newBtn.addEventListener('click', () => {
+  stageNum = 1;
+  lives = 4;
+  snowballAmmo = 0;
+  isGameOver = false;
+  invincibilityTimer = 0;
+  if (damageVignetteEl) damageVignetteEl.classList.remove('pulsing');
+  if (gameOverEl) gameOverEl.classList.add('hidden');
+  updateHeartsUI();
+  updateAmmoUI();
   currentSeed = Math.floor(Math.random() * 900000) + 100000;
   buildVillage(currentSeed);
+  showStageBanner(stageNum);
 });
 
 document.addEventListener('pointerlockchange', () => {
@@ -1761,8 +2486,12 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 renderer.domElement.addEventListener('click', (e) => {
-  if (!overlayEl.classList.contains('hidden')) return;
-  engageMouseLook(e.clientX, e.clientY);
+  if (isGameOver || !overlayEl.classList.contains('hidden')) return;
+  if (isLocked || mouseLookActive) {
+    throwSnowball();
+  } else {
+    engageMouseLook(e.clientX, e.clientY);
+  }
 });
 
 renderer.domElement.addEventListener('mousedown', (e) => {
@@ -1804,6 +2533,12 @@ window.addEventListener('keydown', (e) => {
       nearbyDoor.open = !nearbyDoor.open;
     }
   }
+  if (e.code === 'KeyF' && !isGameOver && overlayEl.classList.contains('hidden')) {
+    throwSnowball();
+  }
+  if (e.code === 'KeyM' && mapWrapEl) {
+    mapWrapEl.classList.toggle('hidden');
+  }
   if (e.code === 'Escape') {
     if (isLocked && document.exitPointerLock) {
       document.exitPointerLock();
@@ -1817,6 +2552,12 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => {
   keys[e.code] = false;
 });
+
+if (mapBtn && mapWrapEl) {
+  mapBtn.addEventListener('click', () => {
+    mapWrapEl.classList.toggle('hidden');
+  });
+}
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -1847,9 +2588,17 @@ function animate() {
     fpsAccum = 0;
   }
 
-  // First-person movement
-  const forward = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
-  const strafe = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  // Invincibility timer & red vignette pulse
+  if (invincibilityTimer > 0) {
+    invincibilityTimer = Math.max(0, invincibilityTimer - dt);
+    if (invincibilityTimer === 0 && damageVignetteEl) {
+      damageVignetteEl.classList.remove('pulsing');
+    }
+  }
+
+  // First-person movement (frozen during Game Over)
+  const forward = isGameOver ? 0 : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  const strafe = isGameOver ? 0 : (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   const speed = (keys.ShiftLeft || keys.ShiftRight ? 8.2 : 4.6) * dt;
 
   let moving = false;
@@ -1867,7 +2616,9 @@ function animate() {
   }
 
   bobPhase = moving ? bobPhase + dt * (keys.ShiftLeft || keys.ShiftRight ? 13 : 9.5) : bobPhase;
-  camera.position.set(playerPos.x, 1.65 + (moving ? Math.sin(bobPhase) * 0.045 : 0), playerPos.z);
+  const targetFloorY = getFloorHeightAt(playerPos.x, playerPos.z, playerPos.y - 1.65);
+  playerPos.y = THREE.MathUtils.lerp(playerPos.y, targetFloorY + 1.65, Math.min(1, dt * 16));
+  camera.position.set(playerPos.x, playerPos.y + (moving ? Math.sin(bobPhase) * 0.045 : 0), playerPos.z);
   camera.rotation.set(pitch, yaw, 0);
 
   // Smooth door animations
@@ -1945,6 +2696,15 @@ function animate() {
     if (near) te.tree.update(elapsed, dt);
   }
 
+  // Animate fireplace flames inside nearby houses
+  for (const fp of fireplaceUpdaters) {
+    const fdx = playerPos.x - fp.wx;
+    const fdz = playerPos.z - fp.wz;
+    const near = fdx * fdx + fdz * fdz < 676;
+    if (fp.fire.group.visible !== near) fp.fire.group.visible = near;
+    if (near) fp.fire.update(elapsed, dt);
+  }
+
   // Animate background (e.g. ocean waves)
   if (bgUpdater && bgUpdater.update) {
     bgUpdater.update(elapsed, dt);
@@ -1957,31 +2717,151 @@ function animate() {
     const odz = playerPos.z - orb.worldZ;
     const od2 = odx * odx + odz * odz;
     if (od2 < 2025) orb.update(elapsed);
-    if (od2 < 2.4025) {
+    if (!isGameOver && od2 < 2.4025 && Math.abs(playerPos.y - orb.baseY) < 2.2) {
       orb.collected = true;
       orb.group.visible = false;
       orbsFound++;
+      totalOrbsCollectedRun++;
       if (orbCountEl) orbCountEl.textContent = String(orbsFound);
       const allFound = orbsFound >= orbs.length;
       playOrbCollectChime(allFound);
-      showOrbToast(
-        allFound
-          ? `🎉 You found all ${orbs.length} Cosmic Orbs!`
-          : `✨ Found a Cosmic Orb! (${orbsFound} / ${orbs.length})`
-      );
+      if (allFound) {
+        spawnPortal();
+      } else {
+        showOrbToast(`✨ Found a Cosmic Orb! (${orbsFound} / ${orbs.length})`);
+      }
     }
   }
 
-  // Falling snow
-  const sArr = snowGeo.attributes.position.array;
-  for (let i = 0; i < SNOW_COUNT; i++) {
-    const yi = i * 3 + 1;
-    let y = sArr[yi] - snowSpeeds[i] * dt;
-    if (y < 0) y = 20;
-    sArr[yi] = y;
+  // Animate swirling portal & advance to next stage on entry
+  if (activePortal) {
+    activePortal.outerRing.rotation.z = elapsed * 1.4;
+    activePortal.swirlMat.uniforms.uTime.value = elapsed;
+    if (!isGameOver && Math.hypot(playerPos.x - activePortal.x, playerPos.z - activePortal.z) < 2.1) {
+      stageNum++;
+      currentSeed = Math.floor(Math.random() * 900000) + 100000;
+      buildVillage(currentSeed);
+      showStageBanner(stageNum);
+    }
   }
-  snowGeo.attributes.position.needsUpdate = true;
 
+  // Animate & collect glowing Snowball pickups
+  for (const sp of snowballPickups) {
+    if (sp.collected) continue;
+    sp.mesh.position.y = sp.baseY + Math.sin(elapsed * 2.8 + sp.phase) * 0.1;
+    if (!isGameOver && (playerPos.x - sp.x) ** 2 + (playerPos.z - sp.z) ** 2 < 2.25) {
+      sp.collected = true;
+      sp.mesh.visible = false;
+      snowballAmmo++;
+      updateAmmoUI();
+      playGameSfx('pickup');
+    }
+  }
+
+  // Update thrown snowball projectiles & enemy hits
+  for (let i = projectiles.length - 1; i >= 0; i--) {
+    const p = projectiles[i];
+    p.life -= dt;
+    p.vy -= 9.5 * dt;
+    p.mesh.position.x += p.vx * dt;
+    p.mesh.position.y += p.vy * dt;
+    p.mesh.position.z += p.vz * dt;
+    let remove = p.life <= 0 || p.mesh.position.y < 0.05;
+    if (!remove) {
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        const d = Math.hypot(p.mesh.position.x - e.x, p.mesh.position.z - e.z);
+        if (d < e.radius + 0.3 && Math.abs(p.mesh.position.y - e.hitHeight) < 1.2) {
+          e.hp--;
+          e.hitFlash = 0.2;
+          playGameSfx('hit');
+          if (e.hp <= 0) {
+            e.alive = false;
+            e.group.visible = false;
+          }
+          remove = true;
+          break;
+        }
+      }
+    }
+    if (remove) {
+      villageGroup.remove(p.mesh);
+      projectiles.splice(i, 1);
+    }
+  }
+
+  // Update enemies (Evil Robots wander & bounce; Evil Snowmen chase within range)
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    if (e.hitFlash > 0) {
+      e.hitFlash = Math.max(0, e.hitFlash - dt);
+      e.group.scale.setScalar(1 + e.hitFlash * 0.45);
+    } else if (e.group.scale.x !== 1) {
+      e.group.scale.setScalar(1);
+    }
+
+    const toPlayerX = playerPos.x - e.x;
+    const toPlayerZ = playerPos.z - e.z;
+    const distToPlayer = Math.hypot(toPlayerX, toPlayerZ);
+
+    let moveSpeed = e.speed;
+    if (e.kind === 'snowman' && distToPlayer < 14 && distToPlayer > 0.1 && !isGameOver) {
+      e.vx = toPlayerX / distToPlayer;
+      e.vz = toPlayerZ / distToPlayer;
+      moveSpeed = e.chaseSpeed;
+    } else {
+      e.dirTimer -= dt;
+      if (e.dirTimer <= 0) {
+        const ang = Math.random() * Math.PI * 2;
+        e.vx = Math.cos(ang);
+        e.vz = Math.sin(ang);
+        e.dirTimer = 2.0 + Math.random() * 2.5;
+      }
+    }
+
+    const nx = e.x + e.vx * moveSpeed * dt;
+    const nz = e.z + e.vz * moveSpeed * dt;
+    if (isEnemyBlocked(nx, nz)) {
+      const ang = Math.random() * Math.PI * 2;
+      e.vx = Math.cos(ang);
+      e.vz = Math.sin(ang);
+      e.dirTimer = 1.5 + Math.random() * 2.0;
+    } else {
+      e.x = nx;
+      e.z = nz;
+      e.group.position.set(e.x, 0, e.z);
+      e.group.rotation.y = Math.atan2(e.vx, e.vz);
+    }
+
+    if (!isGameOver && playerPos.y < 3.0 && distToPlayer < e.radius + PLAYER_RADIUS + 0.25) {
+      damagePlayer();
+    }
+  }
+
+  // Falling snow or rain
+  if (snowPoints.visible) {
+    const sArr = snowGeo.attributes.position.array;
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      const yi = i * 3 + 1;
+      let y = sArr[yi] - snowSpeeds[i] * dt;
+      if (y < 0) y = 20;
+      sArr[yi] = y;
+    }
+    snowGeo.attributes.position.needsUpdate = true;
+  }
+  if (rainLines.visible) {
+    const rArr = rainGeo.attributes.position.array;
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      const i6 = i * 6;
+      let y = rArr[i6 + 1] - rainSpeeds[i] * dt;
+      if (y < 0) y = 22;
+      rArr[i6 + 1] = y;
+      rArr[i6 + 4] = y - 0.55;
+    }
+    rainGeo.attributes.position.needsUpdate = true;
+  }
+
+  renderMinimap();
   renderer.render(scene, camera);
 }
 

@@ -37,8 +37,23 @@
         <span aria-hidden="true">🔮</span>
         <span>Orbs: <strong id="vh-orb-count">0</strong> / <strong id="vh-orb-total">0</strong></span>
       </div>
+      <div class="vh-ammo-pill" id="vh-ammo-pill" title="Glowing Snowballs ammo (Click or press F to throw)">
+        <span aria-hidden="true">❄️</span>
+        <strong id="vh-ammo-count">0</strong>
+      </div>
+      <div class="vh-hearts" id="vh-hearts" aria-label="Lives remaining">
+        <span class="vh-heart">❤️</span>
+        <span class="vh-heart">❤️</span>
+        <span class="vh-heart">❤️</span>
+        <span class="vh-heart">❤️</span>
+      </div>
+      <button id="vh-map-btn" class="vh-btn" title="Toggle Cosmic Orb map (Hotkey: M)">
+        🗺️ Map
+      </button>
     </div>
     <div class="vh-stats">
+      <span id="vh-stage-label">Stage 01</span>
+      <span class="dot">•</span>
       <span id="vh-fps">-- FPS</span>
       <span class="dot">•</span>
       <span id="vh-seed">Seed #--</span>
@@ -46,11 +61,34 @@
       <span id="vh-buildings">-- buildings</span>
       <span class="dot">•</span>
       <span id="vh-bg-label">--</span>
+      <span class="dot">•</span>
+      <span id="vh-tod-label">--</span>
+      <span class="dot">•</span>
+      <span id="vh-weather-label">--</span>
     </div>
   </header>
 
+  <!-- Stage Start Banner -->
+  <div id="vh-stage-banner" class="vh-stage-banner" aria-live="polite">
+    <div class="vh-stage-title" id="vh-stage-banner-title">Stage 01</div>
+    <div class="vh-stage-sub" id="vh-stage-banner-sub">Collect all of the cosmic orbs to open the portal!</div>
+  </div>
+
+  <!-- Damage Red Vignette -->
+  <div id="vh-damage-vignette" class="vh-damage-vignette" aria-hidden="true"></div>
+
   <!-- Found Orb Toast -->
   <div id="vh-orb-toast" class="vh-orb-toast" aria-live="polite"></div>
+
+  <!-- Game Over Overlay -->
+  <div id="vh-gameover" class="vh-overlay hidden" role="dialog" aria-modal="true">
+    <div class="vh-card vh-gameover-card">
+      <div class="vh-card-icon" aria-hidden="true">💔☃️</div>
+      <h2>Game Over</h2>
+      <p id="vh-gameover-stats">You reached Stage 01.</p>
+      <button id="vh-retry-btn" class="vh-enter-btn vh-retry-btn">Try Again</button>
+    </div>
+  </div>
 
   <!-- Center Crosshair & Interaction Prompt -->
   <div class="vh-crosshair" aria-hidden="true"></div>
@@ -93,16 +131,25 @@
         <div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrows <span>Walk</span></div>
         <div><kbd>Mouse</kbd> <span>Look around</span></div>
         <div><kbd>Space</kbd> <span>Open / close doors</span></div>
-        <div><kbd>Shift</kbd> <span>Sprint</span></div>
+        <div><kbd>Click</kbd> / <kbd>F</kbd> <span>Throw snowball</span></div>
       </div>
       <button id="vh-enter-btn" class="vh-enter-btn">Enter Village</button>
       <p class="vh-tip">You can also click-and-drag to look if pointer lock is dismissed.</p>
     </div>
   </div>
 
+  <!-- Cosmic Orb Map (toggleable with M / Map button) -->
+  <div id="vh-map-wrap" class="vh-map-wrap" aria-label="Village Orb Map">
+    <div class="vh-map-header">
+      <span>Village Map</span>
+      <span class="vh-map-legend"><i class="dot-orb"></i>Orbs <i class="dot-enemy"></i>Enemies</span>
+    </div>
+    <canvas id="vh-map-canvas" width="220" height="190"></canvas>
+  </div>
+
   <!-- Bottom Control Hint -->
   <footer class="vh-footer">
-    <span><kbd>WASD</kbd> Move • <kbd>Shift</kbd> Sprint • <kbd>Space</kbd> Door • <kbd>Mouse</kbd> Look • <kbd>Esc</kbd> Pause</span>
+    <span><kbd>WASD</kbd> Move • <kbd>Shift</kbd> Sprint • <kbd>Space</kbd> Door • <kbd>M</kbd> Map • <kbd>Click</kbd>/<kbd>F</kbd> Throw Snowball • <kbd>Esc</kbd> Release Mouse</span>
   </footer>
 
   <script src="js/tilegenengine.js"></script>

@@ -1099,9 +1099,15 @@ const loadSceneInputEl = document.getElementById('load-scene-input');
 
 function applyScenePresetData(data) {
   if (!data || typeof data !== 'object') return;
+  // Validate before copying any fields so a bad palette leaves the current scene intact.
+  if (Object.prototype.hasOwnProperty.call(data, 'multiColors') &&
+      (!Array.isArray(data.multiColors) ||
+       !data.multiColors.every(color => typeof color === 'string' && color.trim()))) {
+    throw new TypeError('Preset multiColors must be an array of color strings');
+  }
   for (const key of Object.keys(DEFAULTS)) {
     if (Object.prototype.hasOwnProperty.call(data, key)) {
-      state[key] = key === 'multiColors' && Array.isArray(data[key]) ? [...data[key]] : data[key];
+      state[key] = key === 'multiColors' ? [...data[key]] : data[key];
     }
   }
   syncUIFromDefaults();

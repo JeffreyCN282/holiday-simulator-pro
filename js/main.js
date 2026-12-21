@@ -1708,7 +1708,7 @@ function animate() {
 // Interactive Present & Ornament Clicking (Raycasting + Piano Synth)
 const presentRaycaster = new THREE.Raycaster();
 const presentPointer = new THREE.Vector2();
-let pointerDownScreen = { x: 0, y: 0 };
+let pointerDownScreen = null;
 let pianoCtx = null;
 
 function playPianoNote(noteIdx) {
@@ -1799,11 +1799,24 @@ function pickOrnamentAt(clientX, clientY) {
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
-  pointerDownScreen = { x: e.clientX, y: e.clientY };
+  // A second touch starts a camera gesture, not a tap.
+  pointerDownScreen = e.isPrimary && e.button === 0
+    ? { id: e.pointerId, x: e.clientX, y: e.clientY }
+    : null;
+});
+
+function isSceneTap(e) {
+  return pointerDownScreen && e.pointerId === pointerDownScreen.id &&
+    Math.hypot(e.clientX - pointerDownScreen.x, e.clientY - pointerDownScreen.y) <= 6;
+}
+
+renderer.domElement.addEventListener('pointercancel', () => {
+  pointerDownScreen = null;
 });
 
 let lastHoverCheck = 0;
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (pointerDownScreen && !isSceneTap(e)) pointerDownScreen = null;
   if (e.buttons !== 0) {
     if (renderer.domElement.style.cursor) renderer.domElement.style.cursor = '';
     return;
@@ -1848,8 +1861,9 @@ function showUnwrappedGiftMessage() {
 }
 
 renderer.domElement.addEventListener('pointerup', (e) => {
-  const dist = Math.hypot(e.clientX - pointerDownScreen.x, e.clientY - pointerDownScreen.y);
-  if (dist > 6) return;
+  const tap = isSceneTap(e);
+  pointerDownScreen = null;
+  if (!tap) return;
   const gift = pickPresentAt(e.clientX, e.clientY);
   if (gift && currentPresents && currentPresents.userData.openPresent) {
     if (currentPresents.userData.openPresent(gift)) {
